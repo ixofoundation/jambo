@@ -105,13 +105,35 @@ export type PwaEvents = {
   pwa_file_held: { collectionId: string };
 };
 
+/** Where push was offered or turned on (docs/pwa.md, Phase 4). */
+export type PushSource = 'sign_in' | 'dm_invite' | 'settings';
+
+/** Push notifications for support DMs. No message content in any of these. */
+export type PushEvents = {
+  /** The "get support messages on your phone" sheet was shown. */
+  push_prompt_shown: { source: PushSource };
+  /** Push was turned on: permission given and the pusher registered. */
+  push_enabled: { source: PushSource };
+  /** "Not now" on the sheet. */
+  push_declined: { source: PushSource };
+  /** The browser's own permission prompt was refused or is blocked. */
+  push_blocked: { source: PushSource };
+  /** Turned off in Settings. */
+  push_disabled: undefined;
+  /** A pusher was removed from the "Pushing to" list. `own_app` is another JAMBO phone. */
+  push_pusher_removed: { own_app: boolean };
+  /** A support notification was tapped. */
+  push_opened: undefined;
+};
+
 export type EventRegistry = AuthEvents &
   YomaEvents &
   DeckEvents &
   ChatEvents &
   ClaimFlowEvents &
   AirtimeSwapEvents &
-  PwaEvents;
+  PwaEvents &
+  PushEvents;
 
 export type TrackingEvent = keyof EventRegistry;
 
@@ -150,6 +172,13 @@ export const AnalyticsEvents = defineEventNames({
   PwaUpdateAccepted: 'pwa_update_accepted',
   PwaClaimQueued: 'pwa_claim_queued',
   PwaFileHeld: 'pwa_file_held',
+  PushPromptShown: 'push_prompt_shown',
+  PushEnabled: 'push_enabled',
+  PushDeclined: 'push_declined',
+  PushBlocked: 'push_blocked',
+  PushDisabled: 'push_disabled',
+  PushPusherRemoved: 'push_pusher_removed',
+  PushOpened: 'push_opened',
 } as const);
 
 /** Person properties set on identify(). Same keys as the portal. */

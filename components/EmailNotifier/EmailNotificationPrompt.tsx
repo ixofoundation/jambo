@@ -123,6 +123,8 @@ export default function EmailNotificationPrompt() {
 
   return (
     <div
+      role='dialog'
+      aria-modal='true'
       style={{
         position: 'fixed',
         inset: 0,

@@ -1,6 +1,6 @@
 # Installable app (PWA)
 
-How the home-screen app works today. The roadmap is in `docs/pwa-plan.md`; this covers Phases 1 to 3.
+How the home-screen app works today. The roadmap is in `docs/pwa-plan.md`; this covers Phases 1 to 4.
 
 ## Files
 
@@ -19,6 +19,12 @@ How the home-screen app works today. The roadmap is in `docs/pwa-plan.md`; this 
 | `lib/pwa/warmUp.ts` | After sign-in, downloads the main screens' code while the phone is idle. |
 | `lib/pwa/outbox/` | Offline claims: photos and claims kept in IndexedDB (`db.ts`, `heldFiles.ts`) and the sender (`claims.ts`). |
 | `components/Pwa/Outbox.tsx` | Runs the sender; the "Waiting to send" list on Tasks and the collection page. |
+| `sw/pushNotice.js` | What a push notification says. Pasted at the top of `public/sw.js` by `scripts/build-sw.js`. |
+| `lib/pwa/push/` | Push: the subscription and pusher (`push.ts`), Matrix pusher and push-rule calls (`matrixPush.ts`), the support snapshot the worker reads (`snapshot.ts`). |
+| `components/Pwa/Push.tsx` | The push keeper (pusher, mute rule, taps, badge) and the "Get support messages on your phone" sheet. |
+| `components/Pwa/PushSettings.tsx` | Settings → Phone Notifications. |
+| `pages/profile/support/index.tsx` | Where a notification tap lands; forwards to the support DM. |
+| `scripts/push-send.mjs` | Dev only: sends a test push to one subscription. |
 
 ## What is cached
 
@@ -76,6 +82,49 @@ The claim is signed when it is **sent**, not when it was filled in, so the crede
 
 **Not covered:** sending with the app closed; sub-claims and approve-payment claims offline; claim-form code that was never loaded online on that phone (see "Screens load offline" above).
 
+## Push notifications (Phase 4)
+
+A youth gets a phone notification when **support messages them in a DM**, even with yoma closed. Tapping it opens that DM. Nothing else pushes.
+
+**How it works.** No server of our own. The same setup as Portal Lite (ixoworld/ixo-portal-lite):
+
+1. The page subscribes this browser to push (Web Push, with `NEXT_PUBLIC_PUSH_VAPID_KEY`).
+2. It registers the subscription with the youth's Matrix homeserver as a **pusher** (`app_id` `earth.ixo.jambo.web`, shown to other ixo apps as "JAMBO yoma").
+3. When a message arrives, the homeserver checks the account's **push rules**. What passes goes to Sygnal (`sygnal.ixo.world`), then the browser's push service, then `sw/sw.js`.
+4. The worker words it (`sw/pushNotice.js`) and shows it. If yoma is open on screen, it shows nothing; the page has the message already.
+
+**The mute rule.** Push rules belong to the whole ixo account, not to one app. Every youth of an entity is in one shared support room, and without a rule they'd get pushes for `@room` messages there, or for anyone's message that contains their display name. So while push is on, JAMBO adds one **override** rule for that room, `jambo.mute.<room id>`, with no actions. (A room rule isn't enough: the server's own `@room` and display-name rules are override rules and run first.) It's skipped for support admins. It's removed when push is turned off or on logout, unless another JAMBO phone of the same account still has push on. It silences that room in every ixo app, for that one person only.
+
+**The support snapshot.** The worker can't ask Matrix which rooms are support DMs. While push is on, the page keeps a list in IndexedDB (`jambo-push`): the support room, the support admins and the DMs with them. A push from a support admin, or in a known DM, is a support message: the agent's name and the message, or "New message from support" if the DM is encrypted. A DM invite from an admin says "<name> wants to chat with you".
+
+**Why only support DMs:**
+
+- Claim approved and payment received happen on the chain, not in Matrix, so a pusher never sees them. Pushing them needs a sender of our own (watch the chain, keep subscriptions, send). Not built.
+- Replies to a youth's own support **threads** are posted in the shared support room, so the mute silences them. They still show in the app's unread dots. Covering them needs a push gateway of our own that can tell threads apart.
+- Anything else on the account: see "Shared accounts".
+
+**Shared accounts.** The same ixo account is used in JAMBO, Portal, Portal Lite and ixo Mobile, and every app with a pusher gets the same pushes. A youth who only uses JAMBO gets support DMs (and the odd invite to another ixo room). A team lead or org head with push on in JAMBO *and* another ixo app gets each message in both, including chats JAMBO can't open. Those show as "New message on ixo · Open your ixo app to read it." Like Portal Lite, the sheet and Settings list everywhere the account's notifications go, and any other entry can be removed. Another ixo app adds its own back when it's next opened.
+
+**Asking.** The youth chooses; nothing is turned on for them. A sheet offers it once after sign-in (not on the sign-in steps or the claim form, not while another dialog is open, and not on an iPhone Safari tab, where push only works once yoma is on the Home Screen). It's offered again, once, when they accept a support DM invite. "Not now" on one doesn't stop the other. The browser's own prompt only appears after "Turn on". Settings → Phone Notifications turns it on or off at any time.
+
+**Keeping it working.** On each app open, if push is meant to be on here, the pusher is put back when it's missing: someone removed it from another app's list, or the browser replaced the subscription. When the youth opens a DM, its notifications are closed. The app badge (Android, installed iPhone) shows the unread count from the push and clears when yoma is looked at.
+
+**Logout** removes this phone's pusher (and the mute, as above), unsubscribes, and forgets the offers. Offline, logout still goes on; the pusher then points at a subscription nobody reads, and Sygnal drops it. The 24-hour session expiry doesn't remove the pusher, so a youth whose session expired still gets support pushes; the tap asks them to sign in.
+
+**Needed before it works on a network:** Sygnal needs a `webpush` app `earth.ixo.jambo.web` (in `ixofoundation/ixo-terra-infra`, `ixo_sygnal.yml`) with a VAPID key pair, `vapid_contact_email`, and `allowed_endpoints` for Apple, Google, Mozilla and Microsoft. The public half goes in `NEXT_PUBLIC_PUSH_VAPID_KEY`. Without that key, push is hidden. See `docs/pwa-phase-4-plan.md`.
+
+**Testing without Sygnal.** Build and start the app with a local key pair, turn push on in Settings, and send to the subscription directly:
+
+```powershell
+node scripts/push-send.mjs keys $env:TEMP\jambo-vapid
+```
+
+Put the printed key in `.env.local` as `NEXT_PUBLIC_PUSH_VAPID_KEY`, then `yarn build` and `yarn start`, sign in and turn push on in Settings. The homeserver accepts the pusher, but real messages won't arrive until Sygnal knows the app id and key. To test the worker, copy the subscription from the console (see the top of `scripts/push-send.mjs`) and send:
+
+```powershell
+node scripts/push-send.mjs send $env:TEMP\jambo-vapidapid.json subscription.json
+```
+
 ## Updates
 
 Each deploy writes a different `public/sw.js` (the commit is stamped in), so phones notice the new version. It installs in the background and then **waits**. The app shows "A new version is ready · Update". Tapping it switches over and reloads.
@@ -94,7 +143,7 @@ Each deploy writes a different `public/sw.js` (the commit is stamped in), so pho
 
 ## Analytics
 
-Every event carries `display_mode`: `standalone` (opened from the home screen) or `browser`. Events: `pwa_install_prompt_shown`, `pwa_install_prompt_result`, `pwa_install_prompt_dismissed`, `pwa_installed`, `pwa_update_accepted`. Home-screen launches open `/?source=pwa`; shortcuts add `?source=pwa-shortcut`.
+Every event carries `display_mode`: `standalone` (opened from the home screen) or `browser`. Events: `pwa_install_prompt_shown`, `pwa_install_prompt_result`, `pwa_install_prompt_dismissed`, `pwa_installed`, `pwa_update_accepted`. Push: `push_prompt_shown`, `push_enabled`, `push_declined`, `push_blocked` (each with `source`: `sign_in`, `dm_invite` or `settings`), `push_disabled`, `push_pusher_removed`, `push_opened`. No message content in any of them. Home-screen launches open `/?source=pwa`; shortcuts add `?source=pwa-shortcut`.
 
 ## Kill switch
 

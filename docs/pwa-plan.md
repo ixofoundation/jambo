@@ -71,7 +71,7 @@ Not tested yet: signing a credential with the phone actually offline. The code p
 
 ## Phase 4: Push notifications
 
-Planned: `docs/pwa-phase-4-plan.md`. Scope cut to support DMs only, sent through Matrix pushers and Sygnal, the same way Portal Lite does it. No push backend of our own.
+Built. How it works: `docs/pwa.md`. The plan was `docs/pwa-phase-4-plan.md`. Still needed: the Sygnal app entry and VAPID keys per network, and a test on real phones. Scope cut to support DMs only, sent through Matrix pushers and Sygnal, the same way Portal Lite does it. No push backend of our own.
 
 - Claim approved and payment received are chain events, not Matrix, so they are not covered.
 - iPhone: only for installed apps, iOS 16.4 or newer.

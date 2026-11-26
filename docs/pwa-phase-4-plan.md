@@ -1,6 +1,6 @@
 # PWA Phase 4: push notifications (work plan)
 
-Status on 26 Nov 2026: planned, not built. Builds on Phases 1–3 (`docs/pwa.md`).
+Status on 26 Nov 2026: built on `feat/pwa-phase-4`; how it works is in `docs/pwa.md`. Not yet tested on real phones or against Sygnal (no app entry for JAMBO yet). Builds on Phases 1–3.
 
 ## What we're building
 
@@ -93,7 +93,7 @@ Same pattern as Portal Lite (commit `39d0beb`): push is something the youth choo
 
 - **Ask once after sign-in**, as a sheet: "Allow" or "Not now". "Not now" holds on that phone until logout. The browser's own permission prompt only appears after tapping "Allow".
   - Only show it where push can work (not on an iPhone browser tab: there, show nothing; the install sheet already covers installing).
-- **Also ask when a youth accepts a support DM invite**, if they haven't turned push on and haven't said "Not now". That's when it matters most.
+- **Also ask when a youth accepts a support DM invite**, if push isn't on. That's when it matters most. Each offer is asked once; "Not now" after sign-in doesn't stop the DM-invite offer.
 - **Settings row** (`screens/settings.tsx`): Push on/off, "Blocked" if the browser denied it (with a line on how to unblock it in the browser).
 - **"Pushing to" list** in the sheet and in Settings: every pusher on the account, by app and device. This phone's row stays. Any other can be removed. Say under the list that another app adds its own back when it's next opened.
 

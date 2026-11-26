@@ -6,6 +6,7 @@ import { useAppSelector } from '@store/hooks';
 import { useSupportInit } from '@hooks/useSupportInit';
 import { useSupportProfilePrefetch } from '@hooks/useSupportProfilePrefetch';
 import { markSupportDmSeen } from 'lib/matrix/support';
+import { clearDmNotifications } from 'lib/pwa/push/notifications';
 import { track } from 'lib/analytics/client';
 import { AnalyticsEvents } from 'lib/analytics/events';
 import type { MatrixClient } from 'matrix-js-sdk';
@@ -106,6 +107,8 @@ function ReadyDm({ mxClient, supportRoomId, userRoomId, adminUserIds, adminUserI
   // Mirrors the portal's room-select event so chat dashboards include JAMBO support DMs.
   useEffect(() => {
     track(AnalyticsEvents.ChatRoomEntered, { roomId });
+    // The DM is on screen: its phone notifications are read.
+    void clearDmNotifications(roomId);
   }, [roomId]);
 
   const [observedSenders, setObservedSenders] = useState<Set<string>>(() => new Set([adminUserId]));

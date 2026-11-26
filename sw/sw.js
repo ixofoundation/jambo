@@ -19,6 +19,9 @@
  *                           each one to ~7MB of storage quota; a site that
  *                           refuses CORS is simply not cached.
  *
+ * Push (Phase 4): shows support DM notifications and opens the DM on tap.
+ * See the bottom of this file and sw/pushNotice.js.
+ *
  * At install it also saves the main pages (WARM_PAGES), so the home-screen
  * app opens offline even on a page the user never opened in it.
  *
@@ -208,3 +211,99 @@ async function trim(cacheName) {
 function timeout(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
+
+/* Push (Phase 4, docs/pwa.md). Support DMs only. The homeserver sends each
+ * notification to Sygnal, which forwards it here. pushNoticeOf (sw/pushNotice.js,
+ * pasted above this file at build time) decides the wording, using the support
+ * snapshot the page keeps in IndexedDB. */
+
+const PUSH_DB = 'jambo-push';
+const PUSH_STORE = 'kv';
+const SUPPORT_KEY = 'support';
+const PUSH_ICON = '/icons/icon-192.png';
+
+function readSupportSnapshot() {
+  return new Promise((resolve) => {
+    const open = indexedDB.open(PUSH_DB, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore(PUSH_STORE);
+    open.onerror = () => resolve(null);
+    open.onsuccess = () => {
+      const db = open.result;
+      try {
+        const read = db.transaction(PUSH_STORE, 'readonly').objectStore(PUSH_STORE).get(SUPPORT_KEY);
+        read.onsuccess = () => {
+          db.close();
+          resolve(read.result ?? null);
+        };
+        read.onerror = () => {
+          db.close();
+          resolve(null);
+        };
+      } catch {
+        db.close();
+        resolve(null);
+      }
+    };
+  });
+}
+
+async function showPush(event) {
+  let message = {};
+  try {
+    message = event.data?.json() ?? {};
+  } catch {
+    message = {};
+  }
+  const notice = pushNoticeOf(message, await readSupportSnapshot());
+  if (typeof notice.badge === 'number' && self.navigator?.setAppBadge) {
+    await self.navigator.setAppBadge(notice.badge).catch(() => undefined);
+  }
+  // The user is looking at JAMBO already: the page shows the message itself.
+  // Chrome doesn't add its own "updated in the background" notice while a
+  // page of the site is visible, so skipping is allowed here.
+  const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  if (windows.some((client) => client.visibilityState === 'visible')) return;
+  await self.registration.showNotification(notice.title, {
+    body: notice.body,
+    tag: notice.tag,
+    renotify: true,
+    icon: PUSH_ICON,
+    badge: PUSH_ICON,
+    data: { href: notice.href, support: notice.support },
+  });
+}
+
+async function openFromPush(href) {
+  const url = new URL(href || '/', self.location.origin).href;
+  const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  const open = windows.find((client) => new URL(client.url).origin === self.location.origin);
+  if (open) {
+    await open.focus().catch(() => undefined);
+    // The page routes itself (components/Pwa/Push.tsx), so the app doesn't
+    // reload and lose what's open. navigate() also fails on a page this
+    // worker doesn't control yet.
+    open.postMessage({ type: 'PUSH_OPEN', href: url });
+    return;
+  }
+  await self.clients.openWindow(url);
+}
+
+self.addEventListener('push', (event) => {
+  event.waitUntil(showPush(event));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(openFromPush(event.notification.data?.href));
+});
+
+// The browser replaced the subscription. The worker holds no Matrix token, so
+// it only tells open pages; the page registers the new one with the
+// homeserver (lib/pwa/push/push.ts keepPush), now or on the next app open.
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: 'window' })
+      .then((windows) => windows.forEach((client) => client.postMessage({ type: 'PUSH_SUBSCRIPTION_CHANGED' }))),
+  );
+});

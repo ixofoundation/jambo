@@ -5,6 +5,7 @@ import Header from '@components/Header/Header';
 import GradientBand from '@components/GradientBand/GradientBand';
 import PinModal from '@components/PinModal/PinModal';
 import EmailNotifier from '@components/EmailNotifier/EmailNotifier';
+import PushSettings from '@components/Pwa/PushSettings';
 import {
   BadgeCheckIcon,
   ChevronRightIcon,
@@ -238,6 +239,8 @@ export default function SettingsScreen() {
             )}
           </div>
         </Group>
+
+        <PushSettings wrap={(children) => <Group title='Phone Notifications'>{children}</Group>} />
 
         {/* Only for an account with an email (not a phone-only Yoma account). */}
         {email && (

@@ -15,6 +15,7 @@ import { buildUserTraits, identify, resetAnalytics, track } from 'lib/analytics/
 import { clearLandingCampaign } from 'lib/analytics/campaign';
 import { clearPwaUserData } from 'lib/pwa/userData';
 import { clearAll as clearOutbox } from 'lib/pwa/outbox/db';
+import { clearPushOnLogout, sessionFromSecret } from 'lib/pwa/push/push';
 import { AnalyticsEvents } from 'lib/analytics/events';
 import { consumeFreshLogin, markFreshLogin } from 'lib/analytics/session';
 import { signAndBroadcastWithSessionKey } from 'lib/authHub/signAndBroadcast';
@@ -375,6 +376,18 @@ export const AuthProvider = ({ children }: HTMLAttributes<HTMLDivElement>) => {
     // clearAllState() resets the PostHog person. The Matrix cleanup below gives
     // the SDK's batch time to flush before the navigation to /auth.
     track(AnalyticsEvents.UserLoggedOut);
+
+    // Push (docs/pwa.md, Phase 4): take this phone's pusher off the account
+    // while the Matrix token still works, so the next person on this phone
+    // doesn't get this account's support messages. Offline, it fails and
+    // logout goes on; the pusher then points at a subscription nobody reads,
+    // and Sygnal drops it.
+    try {
+      const pushSession = sessionFromSecret();
+      await Promise.race([clearPushOnLogout(pushSession), new Promise<void>((resolve) => setTimeout(resolve, 3000))]);
+    } catch (err) {
+      console.warn('push cleanup failed (continuing):', err);
+    }
 
     // Overall safety net: never let matrix cleanup block the redirect for more than 8s.
     // Individual matrix steps already have their own timeouts (logoutMatrixClient), but
