@@ -71,9 +71,10 @@ Not tested yet: signing a credential with the phone actually offline. The code p
 
 ## Phase 4: Push notifications
 
-- Pushes for: claim approved, payment received, support replied. Unread count on the app icon for support.
+Planned: `docs/pwa-phase-4-plan.md`. Scope cut to support DMs only, sent through Matrix pushers and Sygnal, the same way Portal Lite does it. No push backend of our own.
+
+- Claim approved and payment received are chain events, not Matrix, so they are not covered.
 - iPhone: only for installed apps, iOS 16.4 or newer.
-- Backend needed: store push subscriptions, send from where those events happen (claim bot, yoma worker, YellowCard callbacks). VAPID keys stored as secrets.
 
 ## Technical notes
 
@@ -88,5 +89,5 @@ Not tested yet: signing a credential with the phone actually offline. The code p
 | --- | --- |
 | Phase 1 | App icon at 1024px (plus a padded version for maskable), home-screen name, production domain and Vercel environments. Is `netlify.toml` still used? |
 | Phase 3 | Which claim collections are done in the field. Sign at send time OK? Is a 24-hour session too short for field work? |
-| Phase 4 | Who owns the push backend, where subscriptions live, VAPID keys as secrets. |
+| Phase 4 | Sygnal app entry and VAPID keys per network (see `docs/pwa-phase-4-plan.md`). |
 | All | `/cleanup` service worker scope. Test phones. |
