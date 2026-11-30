@@ -6,17 +6,21 @@ import { successToast } from '@components/Toast/Toast';
 import { bindLink, getLinkStatus } from 'lib/yomaSync/client';
 import { track } from 'lib/analytics/client';
 import { AnalyticsEvents } from 'lib/analytics/events';
+import { YOMA_SSO_AVAILABLE } from 'lib/authHub/redirect';
 import {
   clearYref,
   getCachedLink,
+  markAutoSwitched,
   markCheckedThisSession,
   markHandOffBound,
+  mismatchAction,
   peekHandOff,
   saveHandOff,
   setCachedLink,
   shouldBind,
   takeHandOffFromUrl,
   wasCheckedThisSession,
+  wasAutoSwitched,
   wasHandOffBound,
   type YomaLinkState,
 } from '@utils/yomaLink';
@@ -34,8 +38,21 @@ import {
  *    worker (UCAN bind, once per DID ever — the worker caches it) and match
  *    it to a Yoma account. Then, if a hand-off marker is present, compare it
  *    with the account's own yomaId:
- *      - match    → "Yoma account connected" toast, marker cleared
- *      - mismatch → modal offering "switch account" logout or continue
+ *      - match    → "Yoma account connected" toast ("You're now signed in
+ *                   with your Yoma account" after an automatic switch),
+ *                   marker cleared
+ *      - mismatch, with a signed, unexpired hand-off, on a session older
+ *                   than the click on Yoma (this hand-off has not started a
+ *                   sign-in yet) → switch automatically:
+ *                   sign out of Jambo only (the hub and Yoma are left alone,
+ *                   the person signed in at Yoma is the right one), keeping
+ *                   the deep link and the hand-off; /auth then signs the Yoma
+ *                   account in by itself
+ *      - mismatch otherwise (an unsigned, expired or malformed hand-off: a
+ *                   crafted link alone never ends a session; the session that
+ *                   hand-off's own sign-in made; after one automatic switch)
+ *                   → modal offering "switch account" logout or continue.
+ *                   That is also what keeps it from looping.
  *
  * Everything is soft-fail: any error is swallowed and retried next session —
  * this flow must never disturb a youth completing an opportunity.
@@ -46,6 +63,7 @@ export const YomaLinkProvider = ({ children }: HTMLAttributes<HTMLDivElement>) =
   const router = useRouter();
   const [mismatch, setMismatch] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const runningRef = useRef(false);
 
   // 1. Capture (entry route only) + strip (everywhere) the hand-off on every route change.
@@ -98,11 +116,22 @@ export const YomaLinkProvider = ({ children }: HTMLAttributes<HTMLDivElement>) =
         }
         markCheckedThisSession(did);
 
-        if (yref) {
-          if (link.yomaId && link.yomaId === yref) {
+        if (handOff) {
+          if (link.yomaId && link.yomaId === handOff.yref) {
+            // Read before clearYref() drops the markers with the hand-off.
+            const switched = wasAutoSwitched(handOff);
             clearYref();
-            successToast('Yoma account connected');
+            successToast(switched ? "You're now signed in with your Yoma account" : 'Yoma account connected');
             track(AnalyticsEvents.YomaAccountLinked);
+          } else if (mismatchAction(handOff, YOMA_SSO_AVAILABLE) === 'switch' && markAutoSwitched(handOff)) {
+            // A signed, unexpired hand-off on a session older than the
+            // click on Yoma (mismatchAction): the person
+            // signed in at Yoma is the one the hand-off is for. Sign out of
+            // Jambo here only, keeping the deep link and the hand-off; /auth
+            // then signs the Yoma account in by itself. Once per hand-off
+            // (the marker above), so it can never loop.
+            setSwitching(true);
+            void logout({ preserveReturnTo: true, keepProviderSession: true });
           } else {
             // Wrong account, or one that matches no Yoma profile (by email,
             // or by phone for a phone-only Yoma account) — either way this
@@ -119,7 +148,7 @@ export const YomaLinkProvider = ({ children }: HTMLAttributes<HTMLDivElement>) =
         runningRef.current = false;
       }
     })();
-  }, [isLoading, isLoggedIn, did, authProvider, router.isReady]);
+  }, [isLoading, isLoggedIn, did, authProvider, router.isReady, logout]);
 
   function handleContinue() {
     // The user owns the decision — drop the marker so it never nags again.
@@ -139,6 +168,38 @@ export const YomaLinkProvider = ({ children }: HTMLAttributes<HTMLDivElement>) =
   return (
     <>
       {children}
+      {switching && (
+        <div
+          role='status'
+          aria-live='polite'
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 2200,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: 'rgba(30, 22, 38, 0.44)',
+            backdropFilter: 'blur(4px)',
+          }}
+        >
+          <div
+            style={{
+              backgroundColor: 'var(--surface, #fff)',
+              borderRadius: 26,
+              padding: '28px 28px',
+              maxWidth: 360,
+              width: '90%',
+              textAlign: 'center',
+              boxShadow: 'var(--shadow-card)',
+            }}
+          >
+            <p style={{ color: 'var(--text-primary)', fontSize: 16, fontWeight: 700, margin: 0, lineHeight: 1.5 }}>
+              Switching to your Yoma account…
+            </p>
+          </div>
+        </div>
+      )}
       {mismatch && (
         <div
           style={{

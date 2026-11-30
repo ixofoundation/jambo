@@ -16,6 +16,11 @@
  *   DID, so the root check doesn't re-query on every page. A completed link
  *   (`yomaId` set) is permanent server-side; an incomplete one is re-checked
  *   once per browser session (the Yoma match can complete server-side later).
+ * - Two markers per hand-off, in sessionStorage next to it: the sign-in page
+ *   started a Yoma sign-in by itself, and the link check switched an older
+ *   account out by itself. Each happens at most once per hand-off, which is
+ *   what keeps both automatic steps from ever looping. Cleared with the
+ *   hand-off (clearYref); a newer hand-off starts fresh.
  *
  * Everything here is cleared on logout — a public PC must not leak the
  * previous user's link state (or resume their hand-off) to the next login.
@@ -25,6 +30,8 @@ const YREF_KEY = 'ixo_yoma_yref';
 const LINK_CACHE_KEY = 'ixo_yoma_link';
 const CHECKED_KEY = 'ixo_yoma_checked';
 const HANDOFF_BOUND_KEY = 'ixo_yoma_handoff_bound';
+const AUTO_SIGN_IN_KEY = 'ixo_yoma_auto_sign_in';
+const AUTO_SWITCH_KEY = 'ixo_yoma_auto_switch';
 // A hand-off marker older than a day is stale — drop rather than confuse.
 const YREF_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
@@ -136,10 +143,15 @@ export function peekYref(): string | null {
   return peekHandOff()?.yref ?? null;
 }
 
-/** Clears the whole hand-off: yref, ysig and yexp together. */
+/**
+ * Clears the whole hand-off: yref, ysig and yexp together, and the
+ * automatic sign-in / account-switch markers kept for it.
+ */
 export function clearYref(): void {
   try {
     sessionStorage.removeItem(YREF_KEY);
+    sessionStorage.removeItem(AUTO_SIGN_IN_KEY);
+    sessionStorage.removeItem(AUTO_SWITCH_KEY);
   } catch {
     // Storage unavailable — nothing to clear.
   }
@@ -147,6 +159,130 @@ export function clearYref(): void {
 
 function handOffKey(did: string, handOff: YomaHandOff): string {
   return JSON.stringify([did, handOff.yref, handOff.ysig, handOff.yexp]);
+}
+
+/** One hand-off, as a stable string: a newer hand-off (any of the three changed) is a different one. */
+function handOffId(handOff: YomaHandOff): string {
+  return JSON.stringify([handOff.yref, handOff.ysig, handOff.yexp]);
+}
+
+/** Stores the marker and reads it back: true only when it is really there (so a guard built on it holds). */
+function markForHandOff(key: string, handOff: YomaHandOff): boolean {
+  try {
+    sessionStorage.setItem(key, handOffId(handOff));
+    return sessionStorage.getItem(key) === handOffId(handOff);
+  } catch {
+    return false;
+  }
+}
+
+function isMarkedForHandOff(key: string, handOff: YomaHandOff): boolean {
+  try {
+    return sessionStorage.getItem(key) === handOffId(handOff);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The sign-in page started a sign-in by itself for this hand-off, in this
+ * tab. Recorded BEFORE it leaves for the hub, so it happens once per
+ * hand-off: after an error, a cancelled sign-in, a failed start or the back
+ * button the page shows its button instead. False when it could not be
+ * stored; the caller then does not start, so it can never loop.
+ */
+export function markAutoSignInStarted(handOff: YomaHandOff): boolean {
+  return markForHandOff(AUTO_SIGN_IN_KEY, handOff);
+}
+
+/** Whether the sign-in page already started a sign-in by itself for this hand-off in this tab. */
+export function wasAutoSignInStarted(handOff: YomaHandOff): boolean {
+  return isMarkedForHandOff(AUTO_SIGN_IN_KEY, handOff);
+}
+
+/**
+ * The link check signed an older, different account out by itself for this
+ * hand-off (so the right Yoma account could sign in). Recorded before the
+ * sign-out, at most once per hand-off; false when it could not be stored, and
+ * the caller then shows the "Not the right account" choice instead.
+ */
+export function markAutoSwitched(handOff: YomaHandOff): boolean {
+  return markForHandOff(AUTO_SWITCH_KEY, handOff);
+}
+
+/** Whether the link check already switched accounts by itself for this hand-off in this tab. */
+export function wasAutoSwitched(handOff: YomaHandOff): boolean {
+  return isMarkedForHandOff(AUTO_SWITCH_KEY, handOff);
+}
+
+// The worker signs a hand-off for 24 hours (its HANDOFF_MARKER_TTL_SECONDS),
+// with a base64url HMAC-SHA256 (32 bytes = 43 characters, no padding).
+const HANDOFF_SIGNED_TTL_SECONDS = 24 * 60 * 60;
+const CLOCK_SKEW_SECONDS = 5 * 60;
+const YSIG_FORMAT = /^[A-Za-z0-9_-]{43}$/;
+const YEXP_FORMAT = /^\d{1,12}$/;
+
+/**
+ * Whether the hand-off is shaped like one the worker signed and has not
+ * expired: a `ysig` of the worker's signature format and a `yexp` in the
+ * future but no further than the worker's 24 hours (plus clock skew). Only
+ * such a hand-off may do anything by itself (sign in, sign an older account
+ * out); an unsigned, expired or malformed one only ever gets the choices a
+ * person makes.
+ *
+ * LIMIT: the signature key is the worker's secret, so this cannot verify the
+ * signature itself. Someone can still craft a link with a well-formed `ysig`
+ * and a near `yexp`; the worst it does is one automatic local sign-out
+ * followed by a Yoma sign-in of the person signed in at Yoma, then the
+ * "Not the right account" choice (once per hand-off, never a loop).
+ */
+export function isSignedHandOff(handOff: YomaHandOff, nowSeconds: number = Math.floor(Date.now() / 1000)): boolean {
+  const { ysig, yexp } = handOff;
+  if (!ysig || !yexp || !YSIG_FORMAT.test(ysig) || !YEXP_FORMAT.test(yexp)) return false;
+  const expires = Number(yexp);
+  return expires > nowSeconds && expires <= nowSeconds + HANDOFF_SIGNED_TTL_SECONDS + CLOCK_SKEW_SECONDS;
+}
+
+/**
+ * Whether the sign-in page starts a Yoma sign-in by itself: a signed,
+ * unexpired hand-off from Yoma is waiting (isSignedHandOff), Yoma sign-in is
+ * configured, the page is not showing a sign-in error, and this hand-off has
+ * not started one in this tab yet. (A "switch account" return is handled
+ * before this and always wins.)
+ */
+export function shouldAutoSignIn(options: {
+  handOff: YomaHandOff | null;
+  yomaSignInAvailable: boolean;
+  hasError: boolean;
+  nowSeconds?: number;
+}): boolean {
+  const { handOff, yomaSignInAvailable, hasError, nowSeconds } = options;
+  if (!handOff || !yomaSignInAvailable || hasError) return false;
+  return isSignedHandOff(handOff, nowSeconds) && !wasAutoSignInStarted(handOff);
+}
+
+/**
+ * What the link check does when the signed-in account is not the one the
+ * hand-off was for:
+ *  - 'switch': the session is older than the click on Yoma (this hand-off
+ *    has not started a sign-in yet, and has not switched before). Sign this
+ *    account out here only and let the sign-in page sign the Yoma account
+ *    in by itself; the Yoma session in this browser is the person who just
+ *    clicked.
+ *  - 'ask': the hand-off is not signed or has expired (isSignedHandOff: a
+ *    crafted link must never end someone's session without their click),
+ *    the session came from this hand-off's own sign-in, it already switched
+ *    once, or Yoma sign-in is not configured. Show the "Not the right
+ *    account" choice.
+ */
+export function mismatchAction(
+  handOff: YomaHandOff,
+  yomaSignInAvailable: boolean,
+  nowSeconds?: number,
+): 'switch' | 'ask' {
+  if (!yomaSignInAvailable || !isSignedHandOff(handOff, nowSeconds)) return 'ask';
+  if (wasAutoSignInStarted(handOff) || wasAutoSwitched(handOff)) return 'ask';
+  return 'switch';
 }
 
 /**
