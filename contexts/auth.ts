@@ -1,6 +1,7 @@
 import { createContext } from 'react';
 import { DeliverTxResponse } from '@cosmjs/stargate';
 import type { AuthHubSessionData } from 'lib/authHub/redirect';
+import type { LogoutOptions } from 'lib/authHub/provider';
 
 export interface OnSignOptions {
   memo?: string;
@@ -36,8 +37,11 @@ export interface AuthContextType {
    * `preserveReturnTo` = "switch account": keep the deep link + Yoma hand-off
    * marker, and for a Yoma account start a fresh Yoma sign-in (`prompt=login`)
    * after the hub and Yoma have signed the person out.
+   * `keepProviderSession` (with `preserveReturnTo`) = the automatic switch to
+   * the Yoma account of a hand-off: sign out of Jambo only, leave the hub and
+   * Yoma alone, end on /auth (which signs that Yoma account in by itself).
    */
-  logout: (options?: { preserveReturnTo?: boolean }) => Promise<void>;
+  logout: (options?: LogoutOptions) => Promise<void>;
 }
 
 export const AuthContext = createContext<AuthContextType>({

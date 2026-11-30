@@ -36,6 +36,42 @@ export function pinResetUrl(hubUrl: string, provider: string | null | undefined)
   return url.toString();
 }
 
+export interface LogoutOptions {
+  /** "Switch account": keep the deep link and the Yoma hand-off for the next sign-in. */
+  preserveReturnTo?: boolean;
+  /**
+   * With `preserveReturnTo` only: sign out of Jambo here and leave the hub and
+   * the provider (Yoma) alone, because the person signed in at Yoma is the
+   * right one (they just came from Yoma). Ends on /auth, which signs that
+   * Yoma account in by itself. Ignored on a clean logout, which always ends
+   * the provider session too.
+   */
+  keepProviderSession?: boolean;
+}
+
+/**
+ * Where a logout ends, after the local sign-out:
+ *  - `hub`: through the hub's logout, which also signs the person out at
+ *    their direct provider (Yoma). `markSwitch`: a "switch account", so /auth
+ *    starts a fresh provider sign-in (`prompt=login`) when it comes back.
+ *  - `page`: straight to a sign-in page. IXO team accounts go back to /ixo,
+ *    unless they are switching to the Yoma account of a hand-off.
+ */
+export type LogoutEnd = { kind: 'hub'; markSwitch: boolean } | { kind: 'page'; path: '/auth' | '/ixo' };
+
+export function logoutEnd(
+  provider: string | null | undefined,
+  options: LogoutOptions | undefined,
+  yomaSignInAvailable: boolean,
+): LogoutEnd {
+  const preserveReturnTo = options?.preserveReturnTo ?? false;
+  const keepProviderSession = preserveReturnTo && (options?.keepProviderSession ?? false);
+  if (keepProviderSession) return { kind: 'page', path: '/auth' };
+  if (isDirectProvider(provider)) return { kind: 'hub', markSwitch: preserveReturnTo };
+  const toIxo = normalizeAuthProvider(provider) === WORKOS_PROVIDER && yomaSignInAvailable && !preserveReturnTo;
+  return { kind: 'page', path: toIxo ? '/ixo' : '/auth' };
+}
+
 /**
  * The page the hub returns to after a logout. It must be EXACTLY a redirect
  * URI registered for this app at the hub (sync-clients.mjs), or the hub sends

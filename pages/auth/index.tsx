@@ -1,24 +1,33 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
 
 import GuestGuard from '@components/GuestGuard';
+import { useAuth } from '@hooks/useAuth';
 import { LogInIcon } from '@components/Icons/icons';
 import { loginViaAuthHub, YOMA_SSO_AVAILABLE, type AuthHubLoginOptions } from 'lib/authHub/redirect';
 import { isDevBypass } from 'lib/authHub/devBypass';
 import { rememberSignInPage, takeSwitchAccount } from 'lib/authHub/signInFlow';
-import { peekYref } from '@utils/yomaLink';
+import { markAutoSignInStarted, peekHandOff, peekYref, shouldAutoSignIn, type YomaHandOff } from '@utils/yomaLink';
 import { saveReturnTo } from '@utils/returnTo';
 
 export default function AuthPage() {
   const router = useRouter();
+  const { isLoading, isLoggedIn } = useAuth();
   const [isRedirecting, setIsRedirecting] = useState(false);
+  // The hand-off this page signs in for by itself (see below); while set, a
+  // calm "Signing you in" line stands where the button would be.
+  const [autoHandOff, setAutoHandOff] = useState<YomaHandOff | null>(null);
   // Both buttons are disabled while we hand off to the auth hub. If the user
   // comes back with the browser's back button, Chrome and Safari restore this
   // page from the back-forward cache with that state still set, leaving dead
   // buttons. `pageshow` with `persisted` is exactly that restore, so re-enable.
   useEffect(() => {
+    // The automatic sign-in is not repeated: the button is the way on.
     const onPageShow = (event: PageTransitionEvent) => {
-      if (event.persisted) setIsRedirecting(false);
+      if (event.persisted) {
+        setIsRedirecting(false);
+        setAutoHandOff(null);
+      }
     };
     window.addEventListener('pageshow', onPageShow);
     return () => window.removeEventListener('pageshow', onPageShow);
@@ -48,6 +57,7 @@ export default function AuthPage() {
     loginViaAuthHub(options).catch(() => {
       setIsRedirecting(false);
       setStartFailed(true);
+      setAutoHandOff(null);
     });
   }
 
@@ -58,11 +68,45 @@ export default function AuthPage() {
   // Back from "Log out and switch account": the hub and Yoma signed the old
   // account out, now Yoma must ask who is signing in (prompt=login). Read
   // once, so a reload or the back button shows the page instead.
+  //
+  // Otherwise, arriving from Yoma (a stored hand-off) with Yoma sign-in
+  // configured and no sign-in error on the page: sign in by itself, with the
+  // default options, so a live Yoma session is reused without a tap (Yoma
+  // shows its login page only when there is none). Once per hand-off in this
+  // tab (markAutoSignInStarted, recorded before leaving): after an error, a
+  // cancelled sign-in, a failed start or the back button the button is
+  // shown, never another automatic start. Decided once per page instance
+  // (StrictMode runs mount effects twice), started once the session state
+  // is known: someone already signed in is sent on by GuestGuard instead.
+  const decidedRef = useRef(false);
   useEffect(() => {
+    if (decidedRef.current) return;
+    decidedRef.current = true;
     const provider = takeSwitchAccount();
-    if (provider) startSignIn({ ssoProvider: provider, prompt: 'login' });
+    if (provider) {
+      startSignIn({ ssoProvider: provider, prompt: 'login' });
+      return;
+    }
+    const handOff = peekHandOff();
+    const hasErrorInUrl = new URLSearchParams(window.location.search).has('error');
+    if (shouldAutoSignIn({ handOff, yomaSignInAvailable: YOMA_SSO_AVAILABLE, hasError: hasErrorInUrl })) {
+      setAutoHandOff(handOff);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const autoStartedRef = useRef(false);
+  useEffect(() => {
+    if (!autoHandOff || isLoading || isLoggedIn || autoStartedRef.current) return;
+    autoStartedRef.current = true;
+    if (!markAutoSignInStarted(autoHandOff)) {
+      // Not recorded, so it could repeat: leave it to the button.
+      setAutoHandOff(null);
+      return;
+    }
+    startSignIn();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoHandOff, isLoading, isLoggedIn]);
 
   function handleDevLogin() {
     router.push('/auth/callback?bypass=true');
@@ -120,7 +164,7 @@ export default function AuthPage() {
                     : "Sign-in didn't complete. Please try again."}
                 </p>
               )}
-              {fromYoma && (
+              {fromYoma && !autoHandOff && (
                 <p
                   style={{
                     color: 'var(--text-secondary)',
@@ -150,9 +194,25 @@ export default function AuthPage() {
             className='anim-rise'
             style={{ display: 'flex', flexDirection: 'column', gap: 12, animationDelay: '0.12s' }}
           >
-            <button className='btn btn--primary btn--block' onClick={handleSignIn} disabled={isRedirecting}>
-              <LogInIcon size={18} /> {primaryLabel}
-            </button>
+            {autoHandOff ? (
+              <p
+                role='status'
+                aria-live='polite'
+                style={{
+                  color: 'var(--text-secondary)',
+                  fontSize: 15,
+                  lineHeight: 1.5,
+                  textAlign: 'center',
+                  margin: 0,
+                }}
+              >
+                Signing you in with your Yoma account…
+              </p>
+            ) : (
+              <button className='btn btn--primary btn--block' onClick={handleSignIn} disabled={isRedirecting}>
+                <LogInIcon size={18} /> {primaryLabel}
+              </button>
+            )}
             {isDevBypass() && (
               <button className='btn btn--light btn--block' onClick={handleDevLogin}>
                 Dev Login (bypass)

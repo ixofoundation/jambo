@@ -5,12 +5,18 @@ import {
   clearLinkState,
   clearYref,
   handOffFromQuery,
+  markAutoSignInStarted,
+  markAutoSwitched,
   markHandOffBound,
+  mismatchAction,
   peekHandOff,
   peekYref,
   saveHandOff,
+  shouldAutoSignIn,
   shouldBind,
   takeHandOffFromUrl,
+  wasAutoSignInStarted,
+  wasAutoSwitched,
   wasHandOffBound,
 } from './yomaLink';
 
@@ -149,5 +155,94 @@ describe('shouldBind', () => {
   it('never re-binds a linked account', () => {
     expect(shouldBind({ email: null, yomaId: 'pu-1', contact: 'phone' }, fresh)).toBe(false);
     expect(shouldBind({ email: 'a@example.com', yomaId: 'pu-1', contact: 'email' }, { ...fresh, handOff })).toBe(false);
+  });
+});
+
+describe('automatic sign-in and account-switch markers', () => {
+  const handOff = { yref: 'pu-1', ysig: 'sig', yexp: '1900000000' };
+
+  it('are kept per hand-off: a newer hand-off (any of the three changed) starts fresh', () => {
+    expect(markAutoSignInStarted(handOff)).toBe(true);
+    expect(markAutoSwitched(handOff)).toBe(true);
+    expect(wasAutoSignInStarted(handOff)).toBe(true);
+    expect(wasAutoSwitched(handOff)).toBe(true);
+    for (const newer of [
+      { ...handOff, yref: 'pu-2' },
+      { ...handOff, ysig: 'sig2' },
+      { ...handOff, yexp: '1900000001' },
+      { ...handOff, ysig: null, yexp: null },
+    ]) {
+      expect(wasAutoSignInStarted(newer)).toBe(false);
+      expect(wasAutoSwitched(newer)).toBe(false);
+    }
+  });
+
+  it('are cleared with the hand-off (clearYref), and survive a switch-account logout (clearLinkState)', () => {
+    saveHandOff(handOff);
+    markAutoSignInStarted(handOff);
+    markAutoSwitched(handOff);
+    clearLinkState();
+    expect(peekHandOff()).toEqual(handOff);
+    expect(wasAutoSignInStarted(handOff)).toBe(true);
+    expect(wasAutoSwitched(handOff)).toBe(true);
+    clearYref();
+    expect(browser.sessionStorage.length).toBe(0);
+    expect(wasAutoSignInStarted(handOff)).toBe(false);
+    expect(wasAutoSwitched(handOff)).toBe(false);
+  });
+
+  it('report false when storage refuses the write, so nothing automatic can repeat', () => {
+    vi.spyOn(browser.sessionStorage, 'setItem').mockImplementation(() => {
+      throw new Error('quota');
+    });
+    expect(markAutoSignInStarted(handOff)).toBe(false);
+    expect(markAutoSwitched(handOff)).toBe(false);
+    expect(wasAutoSignInStarted(handOff)).toBe(false);
+  });
+});
+
+describe('shouldAutoSignIn', () => {
+  const handOff = { yref: 'pu-1', ysig: 'sig', yexp: '1900000000' };
+  const ready = { handOff, yomaSignInAvailable: true, hasError: false };
+
+  it('starts for a waiting hand-off when Yoma sign-in is configured', () => {
+    expect(shouldAutoSignIn(ready)).toBe(true);
+  });
+
+  it("never without a hand-off (today's page), without Yoma sign-in, or on a sign-in error", () => {
+    expect(shouldAutoSignIn({ ...ready, handOff: null })).toBe(false);
+    expect(shouldAutoSignIn({ ...ready, yomaSignInAvailable: false })).toBe(false);
+    expect(shouldAutoSignIn({ ...ready, hasError: true })).toBe(false);
+  });
+
+  it('once per hand-off: not again after it started (error, cancel, failed start, back button)', () => {
+    markAutoSignInStarted(handOff);
+    expect(shouldAutoSignIn(ready)).toBe(false);
+    expect(shouldAutoSignIn({ ...ready, handOff: { ...handOff, yref: 'pu-2' } })).toBe(true);
+  });
+});
+
+describe('mismatchAction', () => {
+  const handOff = { yref: 'pu-1', ysig: 'sig', yexp: '1900000000' };
+
+  it('switches a session older than the click on Yoma', () => {
+    expect(mismatchAction(handOff, true)).toBe('switch');
+  });
+
+  it("asks on the session the hand-off's own sign-in made: no loop", () => {
+    markAutoSignInStarted(handOff);
+    expect(mismatchAction(handOff, true)).toBe('ask');
+  });
+
+  it('asks after one automatic switch, or when Yoma sign-in is not configured', () => {
+    expect(mismatchAction(handOff, false)).toBe('ask');
+    markAutoSwitched(handOff);
+    expect(mismatchAction(handOff, true)).toBe('ask');
+  });
+
+  it('a newer hand-off switches again', () => {
+    markAutoSignInStarted(handOff);
+    markAutoSwitched(handOff);
+    expect(mismatchAction({ ...handOff, yexp: '1900000500' }, true)).toBe('switch');
   });
 });

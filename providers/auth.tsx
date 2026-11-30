@@ -17,7 +17,7 @@ import { AnalyticsEvents } from 'lib/analytics/events';
 import { consumeFreshLogin, markFreshLogin } from 'lib/analytics/session';
 import { signAndBroadcastWithSessionKey } from 'lib/authHub/signAndBroadcast';
 import { logoutViaAuthHub, YOMA_SSO_AVAILABLE, type AuthHubSessionData } from 'lib/authHub/redirect';
-import { isDirectProvider, normalizeAuthProvider, WORKOS_PROVIDER } from 'lib/authHub/provider';
+import { logoutEnd, normalizeAuthProvider, type LogoutOptions } from 'lib/authHub/provider';
 import { markSwitchAccount } from 'lib/authHub/signInFlow';
 import { store, persistor } from '@store/index';
 import { setAccount, clearAccount } from '@store/slices/accountSlice';
@@ -340,12 +340,13 @@ export const AuthProvider = ({ children }: HTMLAttributes<HTMLDivElement>) => {
     }
   }, []);
 
-  const logout = useCallback(async (options?: { preserveReturnTo?: boolean }) => {
+  const logout = useCallback(async (options?: LogoutOptions) => {
     const preserveReturnTo = options?.preserveReturnTo ?? false;
     // Read before clearAllState() forgets it: it decides where logout ends.
     const provider = stateRef.current.authProvider;
     if (preserveReturnTo) {
-      // "Switch account" logout (Yoma wrong-account prompt): the next sign-in
+      // "Switch account" logout (Yoma wrong-account prompt, or the automatic
+      // switch to the Yoma account of a hand-off): the next sign-in
       // SHOULD land back on this page, so save it explicitly and leave the
       // yref hand-off marker in place for the re-comparison. Only the
       // previous account's link cache is wiped.
@@ -393,21 +394,25 @@ export const AuthProvider = ({ children }: HTMLAttributes<HTMLDivElement>) => {
     // variant deliberately keeps its explicitly saved return path.
     if (!preserveReturnTo) clearReturnTo();
 
-    if (isDirectProvider(provider)) {
+    const end = logoutEnd(provider, options, YOMA_SSO_AVAILABLE);
+    if (end.kind === 'hub' && provider) {
       // A Yoma account: sign out at the hub AND at Yoma, or the next "Login
       // with Yoma" silently hands back the same Yoma person. The hub returns
       // to /auth/callback, which bounces to /auth. For a switch, /auth then
       // starts a fresh Yoma sign-in (prompt=login); the deep link, the yref
       // hand-off marker and the campaign stay in this tab's sessionStorage.
-      if (preserveReturnTo) markSwitchAccount(provider);
+      if (end.markSwitch) markSwitchAccount(provider);
       logoutViaAuthHub(provider);
       return;
     }
     // WorkOS (IXO team) accounts and sessions from before the hub said which
     // provider (at most 24 hours old): local sign-out, as before. An IXO
     // account goes back to its own sign-in page, unless it is switching to
-    // the Yoma account a hand-off was for.
-    window.location.href = provider === WORKOS_PROVIDER && YOMA_SSO_AVAILABLE && !preserveReturnTo ? '/ixo' : '/auth';
+    // the Yoma account a hand-off was for. The automatic switch to a
+    // hand-off's Yoma account (keepProviderSession) also ends here, for any
+    // provider: the hub and Yoma are left alone, the person signed in at Yoma
+    // is the right one, and /auth signs them in by itself.
+    window.location.href = end.kind === 'page' ? end.path : '/auth';
   }, []);
 
   const value = {
