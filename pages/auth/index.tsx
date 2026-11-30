@@ -52,8 +52,10 @@ export default function AuthPage() {
     if (typeof back === 'string') saveReturnTo(back);
   }, [router.isReady, router.query.returnTo]);
 
-  // The only sign-in here: through Yoma when configured, else the hub's normal
-  // login. IXO team accounts sign in on /ixo (not linked from the app).
+  // The main sign-in here: through Yoma when configured, else the hub's normal
+  // login. With Yoma configured, a quiet "Sign in with IXO" button under it
+  // starts the hub's normal login too (handleIxoSignIn), for people who
+  // signed up with IXO before; IXO team accounts also have /ixo.
   // A sign-in that cannot be secured (no WebCrypto / storage) does not start.
   const [startFailed, setStartFailed] = useState(false);
   function startSignIn(options?: AuthHubLoginOptions) {
@@ -70,6 +72,18 @@ export default function AuthPage() {
 
   function handleSignIn() {
     startSignIn();
+  }
+
+  // The hub's normal IXO login, exactly as /ixo starts it, but "Try again"
+  // comes back here (rememberSignInPage('/auth') in startSignIn), where both
+  // choices are. A waiting Yoma hand-off stays (the deep link still opens
+  // after sign-in) and counts as offered: this sign-in is the person's own
+  // choice, so a mismatch afterwards gets the "Not the right account" choice
+  // (mismatchAction 'ask'), never an automatic switch to the Yoma account.
+  function handleIxoSignIn() {
+    const handOff = peekHandOff();
+    if (handOff) markSignInOffered(handOff);
+    startSignIn({ viaYoma: false });
   }
 
   // "Not now" or Escape: the page with its button and the "joining from
@@ -233,6 +247,18 @@ export default function AuthPage() {
             ) : (
               <button className='btn btn--primary btn--block' onClick={handleSignIn} disabled={isRedirecting}>
                 <LogInIcon size={18} /> {primaryLabel}
+              </button>
+            )}
+            {/* Without Yoma configured the main button already is the IXO sign-in. */}
+            {YOMA_SSO_AVAILABLE && !autoContinuing && (
+              <button
+                type='button'
+                className='btn btn--text'
+                onClick={handleIxoSignIn}
+                disabled={isRedirecting}
+                style={{ alignSelf: 'center', minHeight: 44, fontSize: 14, fontWeight: 500 }}
+              >
+                Sign in with IXO
               </button>
             )}
             {isDevBypass() && (
