@@ -37,8 +37,10 @@ export default function AuthPage() {
     if (typeof back === 'string') saveReturnTo(back);
   }, [router.isReady, router.query.returnTo]);
 
-  // The only sign-in here: through Yoma when configured, else the hub's normal
-  // login. IXO team accounts sign in on /ixo (not linked from the app).
+  // The main sign-in here: through Yoma when configured, else the hub's normal
+  // login. With Yoma configured, a quiet "Sign in with IXO" button under it
+  // starts the hub's normal login too (handleIxoSignIn), for people who
+  // signed up with IXO before; IXO team accounts also have /ixo.
   // A sign-in that cannot be secured (no WebCrypto / storage) does not start.
   const [startFailed, setStartFailed] = useState(false);
   function startSignIn(options?: AuthHubLoginOptions) {
@@ -53,6 +55,14 @@ export default function AuthPage() {
 
   function handleSignIn() {
     startSignIn();
+  }
+
+  // The hub's normal IXO login, exactly as /ixo starts it, but "Try again"
+  // comes back here (rememberSignInPage('/auth') in startSignIn), where both
+  // choices are. A waiting Yoma hand-off stays, so the deep link still opens
+  // after sign-in and the link check still compares the account.
+  function handleIxoSignIn() {
+    startSignIn({ viaYoma: false });
   }
 
   // Back from "Log out and switch account": the hub and Yoma signed the old
@@ -153,6 +163,18 @@ export default function AuthPage() {
             <button className='btn btn--primary btn--block' onClick={handleSignIn} disabled={isRedirecting}>
               <LogInIcon size={18} /> {primaryLabel}
             </button>
+            {/* Without Yoma configured the main button already is the IXO sign-in. */}
+            {YOMA_SSO_AVAILABLE && (
+              <button
+                type='button'
+                className='btn btn--text'
+                onClick={handleIxoSignIn}
+                disabled={isRedirecting}
+                style={{ alignSelf: 'center', minHeight: 44, fontSize: 14, fontWeight: 500 }}
+              >
+                Sign in with IXO
+              </button>
+            )}
             {isDevBypass() && (
               <button className='btn btn--light btn--block' onClick={handleDevLogin}>
                 Dev Login (bypass)
