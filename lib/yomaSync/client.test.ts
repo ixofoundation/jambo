@@ -123,3 +123,80 @@ describe('bindLink', () => {
     expect(Object.keys(bindBody())).toEqual(['delegation']);
   });
 });
+
+describe('verifyHandOff', () => {
+  const HAND_OFF = { yref: 'pu-1', ysig: 'Ab9_-'.repeat(8) + 'xyz', yexp: '1900000000' };
+
+  /** The worker answers the verify call with `respond`; its DID document as usual. */
+  function workerAnswers(respond: (init: RequestInit) => Response | Promise<Response>) {
+    fetchMock.mockImplementation(async (url: string, init: RequestInit) =>
+      url.endsWith('/.well-known/did.json')
+        ? new Response(JSON.stringify({ id: WORKER_DID }), { status: 200 })
+        : respond(init),
+    );
+  }
+
+  function verifyCall(): [string, RequestInit] {
+    return fetchMock.mock.calls.find(([url]) => String(url).endsWith('/v1/link/handoff/verify')) as [
+      string,
+      RequestInit,
+    ];
+  }
+
+  it('POSTs the three values unchanged, with the UCAN invocation, and is true on { valid: true }', async () => {
+    const m = await load();
+    workerAnswers(() => new Response(JSON.stringify({ valid: true }), { status: 200 }));
+    expect(await m.verifyHandOff(USER_DID, HAND_OFF)).toBe(true);
+    const [url, init] = verifyCall();
+    expect(url).toBe('/api/yomaSync/v1/link/handoff/verify');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toEqual(HAND_OFF);
+    expect(init.headers).toMatchObject({
+      Authorization: 'Bearer invocation',
+      'X-Auth-Type': 'ucan',
+      'Content-Type': 'application/json',
+    });
+  });
+
+  for (const [label, response] of [
+    ['valid: false', () => new Response(JSON.stringify({ valid: false }), { status: 200 })],
+    ['a truthy non-boolean', () => new Response(JSON.stringify({ valid: 'true' }), { status: 200 })],
+    ['a body without valid', () => new Response(JSON.stringify({}), { status: 200 })],
+    ['a body that is not JSON', () => new Response('ok', { status: 200 })],
+    ['404 (a worker without the route)', () => new Response('Not Found', { status: 404 })],
+    ['401', () => new Response(JSON.stringify({ valid: true }), { status: 401 })],
+    ['500', () => new Response(JSON.stringify({ valid: true }), { status: 500 })],
+  ] as const) {
+    it(`false on ${label}`, async () => {
+      const m = await load();
+      workerAnswers(response);
+      expect(await m.verifyHandOff(USER_DID, HAND_OFF)).toBe(false);
+    });
+  }
+
+  it('false on a network error, never throwing', async () => {
+    const m = await load();
+    workerAnswers(() => {
+      throw new TypeError('Failed to fetch');
+    });
+    expect(await m.verifyHandOff(USER_DID, HAND_OFF)).toBe(false);
+  });
+
+  it('false when the worker does not answer in time, and the request is aborted', async () => {
+    const m = await load();
+    let signal: AbortSignal | undefined;
+    workerAnswers((init) => {
+      signal = init.signal ?? undefined;
+      return new Promise<Response>(() => undefined);
+    });
+    expect(await m.verifyHandOff(USER_DID, HAND_OFF, { timeoutMs: 20 })).toBe(false);
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it('an unsigned hand-off is never sent', async () => {
+    const m = await load();
+    expect(await m.verifyHandOff(USER_DID, { yref: 'pu-1', ysig: null, yexp: null })).toBe(false);
+    expect(await m.verifyHandOff(USER_DID, { ...HAND_OFF, yexp: null })).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});

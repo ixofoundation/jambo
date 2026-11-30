@@ -3,7 +3,8 @@ import { useRouter } from 'next/router';
 
 import { useAuth } from '@hooks/useAuth';
 import { successToast } from '@components/Toast/Toast';
-import { bindLink, getLinkStatus } from 'lib/yomaSync/client';
+import ChoiceDialog from '@components/ChoiceDialog/ChoiceDialog';
+import { bindLink, getLinkStatus, verifyHandOff } from 'lib/yomaSync/client';
 import { track } from 'lib/analytics/client';
 import { AnalyticsEvents } from 'lib/analytics/events';
 import { YOMA_SSO_AVAILABLE } from 'lib/authHub/redirect';
@@ -41,15 +42,19 @@ import {
  *      - match    → "Yoma account connected" toast ("You're now signed in
  *                   with your Yoma account" after an automatic switch),
  *                   marker cleared
- *      - mismatch, with a signed, unexpired hand-off, on a session older
- *                   than the click on Yoma (this hand-off has not started a
- *                   sign-in yet) → switch automatically:
+ *      - mismatch, with a signed-looking, unexpired hand-off that the
+ *                   worker confirms it signed (verifyHandOff, asked only
+ *                   now), on a session older than the click on Yoma (the
+ *                   sign-in page has not offered a sign-in for this
+ *                   hand-off yet) → switch automatically:
  *                   sign out of Jambo only (the hub and Yoma are left alone,
  *                   the person signed in at Yoma is the right one), keeping
  *                   the deep link and the hand-off; /auth then signs the Yoma
  *                   account in by itself
- *      - mismatch otherwise (an unsigned, expired or malformed hand-off: a
- *                   crafted link alone never ends a session; the session that
+ *      - mismatch otherwise (an unsigned, expired or malformed hand-off,
+ *                   or one the worker did not confirm, could not be asked
+ *                   about in time, or has no check for yet: a crafted link
+ *                   alone never ends a session; the session that
  *                   hand-off's own sign-in made; after one automatic switch)
  *                   → modal offering "switch account" logout or continue.
  *                   That is also what keeps it from looping.
@@ -123,13 +128,20 @@ export const YomaLinkProvider = ({ children }: HTMLAttributes<HTMLDivElement>) =
             clearYref();
             successToast(switched ? "You're now signed in with your Yoma account" : 'Yoma account connected');
             track(AnalyticsEvents.YomaAccountLinked);
-          } else if (mismatchAction(handOff, YOMA_SSO_AVAILABLE) === 'switch' && markAutoSwitched(handOff)) {
-            // A signed, unexpired hand-off on a session older than the
-            // click on Yoma (mismatchAction): the person
-            // signed in at Yoma is the one the hand-off is for. Sign out of
-            // Jambo here only, keeping the deep link and the hand-off; /auth
-            // then signs the Yoma account in by itself. Once per hand-off
-            // (the marker above), so it can never loop.
+          } else if (
+            mismatchAction(handOff, YOMA_SSO_AVAILABLE) === 'verify' &&
+            (await verifyHandOff(did, handOff).catch(() => false)) &&
+            markAutoSwitched(handOff)
+          ) {
+            // A signed-looking, unexpired hand-off on a session older than
+            // the click on Yoma (mismatchAction, the cheap first gate) that
+            // the worker confirmed it signed (verifyHandOff: any other answer,
+            // an error, a timeout or a worker without that route means the
+            // choice below): the person signed in at Yoma is the one the
+            // hand-off is for. Sign out of Jambo here only, keeping the deep
+            // link and the hand-off; /auth then signs the Yoma account in by
+            // itself. Once per hand-off (the marker above), so it can never
+            // loop.
             setSwitching(true);
             void logout({ preserveReturnTo: true, keepProviderSession: true });
           } else {
@@ -201,85 +213,17 @@ export const YomaLinkProvider = ({ children }: HTMLAttributes<HTMLDivElement>) =
         </div>
       )}
       {mismatch && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 2200,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: 'rgba(30, 22, 38, 0.44)',
-            backdropFilter: 'blur(4px)',
-          }}
+        <ChoiceDialog
+          title='Not the right account'
+          primaryLabel={loggingOut ? 'Signing out…' : 'Log out and switch account'}
+          onPrimary={handleSwitchAccount}
+          secondaryLabel='Continue with this account'
+          onSecondary={handleContinue}
+          busy={loggingOut}
         >
-          <div
-            style={{
-              backgroundColor: 'var(--surface, #fff)',
-              borderRadius: 26,
-              padding: '32px 28px',
-              maxWidth: 360,
-              width: '90%',
-              textAlign: 'center',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 16,
-              boxShadow: 'var(--shadow-card)',
-            }}
-          >
-            <p
-              style={{
-                color: 'var(--text-primary)',
-                fontFamily: 'var(--font-display)',
-                fontSize: 21,
-                fontWeight: 700,
-                letterSpacing: '-0.01em',
-                margin: 0,
-              }}
-            >
-              Not the right account
-            </p>
-            <p style={{ color: 'var(--text-secondary)', fontSize: 14, margin: 0, lineHeight: 1.5 }}>
-              You came here from Yoma, but you&apos;re signed in with a different account from the Yoma account this
-              link was made for. To earn your Yoma reward, log out and sign in with that Yoma account.
-            </p>
-            <button
-              onClick={handleSwitchAccount}
-              disabled={loggingOut}
-              style={{
-                padding: '15px 24px',
-                borderRadius: 999,
-                border: 'none',
-                backgroundColor: 'var(--green-primary)',
-                boxShadow: 'var(--shadow-btn)',
-                color: '#fff',
-                cursor: 'pointer',
-                fontSize: 16,
-                fontWeight: 700,
-                opacity: loggingOut ? 0.45 : 1,
-              }}
-            >
-              {loggingOut ? 'Signing out…' : 'Log out and switch account'}
-            </button>
-            <button
-              onClick={handleContinue}
-              disabled={loggingOut}
-              style={{
-                padding: '12px 20px',
-                borderRadius: 999,
-                border: 'none',
-                boxShadow: 'inset 0 0 0 1.5px var(--border-color)',
-                background: 'none',
-                color: 'var(--text-primary)',
-                cursor: 'pointer',
-                fontSize: 15,
-                fontWeight: 700,
-              }}
-            >
-              Continue with this account
-            </button>
-          </div>
-        </div>
+          You came here from Yoma, but you&apos;re signed in with a different account from the Yoma account this link
+          was made for. To earn your Yoma reward, log out and sign in with that Yoma account.
+        </ChoiceDialog>
       )}
     </>
   );

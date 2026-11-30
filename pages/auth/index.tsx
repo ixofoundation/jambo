@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
 
 import GuestGuard from '@components/GuestGuard';
@@ -7,26 +7,32 @@ import { LogInIcon } from '@components/Icons/icons';
 import { loginViaAuthHub, YOMA_SSO_AVAILABLE, type AuthHubLoginOptions } from 'lib/authHub/redirect';
 import { isDevBypass } from 'lib/authHub/devBypass';
 import { rememberSignInPage, takeSwitchAccount } from 'lib/authHub/signInFlow';
-import { markAutoSignInStarted, peekHandOff, peekYref, shouldAutoSignIn, type YomaHandOff } from '@utils/yomaLink';
+import { markSignInOffered, peekHandOff, peekYref, signInPageAction, type YomaHandOff } from '@utils/yomaLink';
+import ChoiceDialog from '@components/ChoiceDialog/ChoiceDialog';
 import { saveReturnTo } from '@utils/returnTo';
 
 export default function AuthPage() {
   const router = useRouter();
   const { isLoading, isLoggedIn } = useAuth();
   const [isRedirecting, setIsRedirecting] = useState(false);
-  // The hand-off this page signs in for by itself (see below); while set, a
-  // calm "Signing you in" line stands where the button would be.
-  const [autoHandOff, setAutoHandOff] = useState<YomaHandOff | null>(null);
+  // What this page does for a waiting hand-off (decided once, see below):
+  // 'continue' signs in by itself after an automatic account switch (a calm
+  // "Signing you in" line stands where the button would be), 'welcome' shows
+  // the "Welcome from Yoma" dialog.
+  const [handOffStep, setHandOffStep] = useState<{ kind: 'continue' | 'welcome'; handOff: YomaHandOff } | null>(null);
+  const [welcomeOpen, setWelcomeOpen] = useState(false);
+  const autoContinuing = handOffStep?.kind === 'continue';
   // Both buttons are disabled while we hand off to the auth hub. If the user
   // comes back with the browser's back button, Chrome and Safari restore this
   // page from the back-forward cache with that state still set, leaving dead
   // buttons. `pageshow` with `persisted` is exactly that restore, so re-enable.
   useEffect(() => {
-    // The automatic sign-in is not repeated: the button is the way on.
+    // Neither the dialog nor the automatic sign-in comes back: the button is the way on.
     const onPageShow = (event: PageTransitionEvent) => {
       if (event.persisted) {
         setIsRedirecting(false);
-        setAutoHandOff(null);
+        setHandOffStep(null);
+        setWelcomeOpen(false);
       }
     };
     window.addEventListener('pageshow', onPageShow);
@@ -57,7 +63,8 @@ export default function AuthPage() {
     loginViaAuthHub(options).catch(() => {
       setIsRedirecting(false);
       setStartFailed(true);
-      setAutoHandOff(null);
+      setHandOffStep(null);
+      setWelcomeOpen(false);
     });
   }
 
@@ -65,19 +72,34 @@ export default function AuthPage() {
     startSignIn();
   }
 
+  // "Not now" or Escape: the page with its button and the "joining from
+  // Yoma" line. The hand-off stays, so signing in later still lands on the
+  // opportunity and links the account.
+  const closeWelcome = useCallback(() => {
+    setWelcomeOpen(false);
+    setHandOffStep(null);
+  }, []);
+
   // Back from "Log out and switch account": the hub and Yoma signed the old
   // account out, now Yoma must ask who is signing in (prompt=login). Read
   // once, so a reload or the back button shows the page instead.
   //
-  // Otherwise, arriving from Yoma (a stored hand-off) with Yoma sign-in
-  // configured and no sign-in error on the page: sign in by itself, with the
-  // default options, so a live Yoma session is reused without a tap (Yoma
-  // shows its login page only when there is none). Once per hand-off in this
-  // tab (markAutoSignInStarted, recorded before leaving): after an error, a
-  // cancelled sign-in, a failed start or the back button the button is
-  // shown, never another automatic start. Decided once per page instance
-  // (StrictMode runs mount effects twice), started once the session state
-  // is known: someone already signed in is sent on by GuestGuard instead.
+  // Otherwise, arriving from Yoma (a stored hand-off, signed or not) with
+  // Yoma sign-in configured and no sign-in error on the page
+  // (signInPageAction):
+  //  - right after the link check switched an older account out for it:
+  //    sign in by itself (the person saw "Switching to your Yoma account…");
+  //  - else the "Welcome from Yoma" dialog: nothing starts without a click,
+  //    so a newcomer knows why Yoma, and then a PIN, come next.
+  // Either sign-in uses the default options, so a live Yoma session is
+  // reused without a tap (Yoma shows its login page only when there is
+  // none). Once per hand-off in this tab (markSignInOffered, recorded before
+  // the dialog shows or the page leaves): after "Not now", an error, a
+  // cancelled sign-in, a failed start or the back button the page shows its
+  // button, never the dialog or another automatic start. Decided once per
+  // page instance (StrictMode runs mount effects twice), acted on once the
+  // session state is known: someone already signed in is sent on by
+  // GuestGuard instead.
   const decidedRef = useRef(false);
   useEffect(() => {
     if (decidedRef.current) return;
@@ -89,24 +111,24 @@ export default function AuthPage() {
     }
     const handOff = peekHandOff();
     const hasErrorInUrl = new URLSearchParams(window.location.search).has('error');
-    if (shouldAutoSignIn({ handOff, yomaSignInAvailable: YOMA_SSO_AVAILABLE, hasError: hasErrorInUrl })) {
-      setAutoHandOff(handOff);
-    }
+    const action = signInPageAction({ handOff, yomaSignInAvailable: YOMA_SSO_AVAILABLE, hasError: hasErrorInUrl });
+    if (handOff && action !== 'none') setHandOffStep({ kind: action, handOff });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const autoStartedRef = useRef(false);
+  const offeredRef = useRef(false);
   useEffect(() => {
-    if (!autoHandOff || isLoading || isLoggedIn || autoStartedRef.current) return;
-    autoStartedRef.current = true;
-    if (!markAutoSignInStarted(autoHandOff)) {
+    if (!handOffStep || isLoading || isLoggedIn || offeredRef.current) return;
+    offeredRef.current = true;
+    if (!markSignInOffered(handOffStep.handOff)) {
       // Not recorded, so it could repeat: leave it to the button.
-      setAutoHandOff(null);
+      setHandOffStep(null);
       return;
     }
-    startSignIn();
+    if (handOffStep.kind === 'continue') startSignIn();
+    else setWelcomeOpen(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoHandOff, isLoading, isLoggedIn]);
+  }, [handOffStep, isLoading, isLoggedIn]);
 
   function handleDevLogin() {
     router.push('/auth/callback?bypass=true');
@@ -164,7 +186,7 @@ export default function AuthPage() {
                     : "Sign-in didn't complete. Please try again."}
                 </p>
               )}
-              {fromYoma && !autoHandOff && (
+              {fromYoma && !autoContinuing && (
                 <p
                   style={{
                     color: 'var(--text-secondary)',
@@ -194,7 +216,7 @@ export default function AuthPage() {
             className='anim-rise'
             style={{ display: 'flex', flexDirection: 'column', gap: 12, animationDelay: '0.12s' }}
           >
-            {autoHandOff ? (
+            {autoContinuing ? (
               <p
                 role='status'
                 aria-live='polite'
@@ -221,6 +243,20 @@ export default function AuthPage() {
           </div>
         </div>
       </div>
+      {welcomeOpen && (
+        <ChoiceDialog
+          title='Welcome from Yoma'
+          primaryLabel={isRedirecting ? 'Opening Yoma…' : 'Continue with Yoma'}
+          onPrimary={handleSignIn}
+          secondaryLabel='Not now'
+          onSecondary={closeWelcome}
+          onEscape={isRedirecting ? undefined : closeWelcome}
+          busy={isRedirecting}
+        >
+          You&apos;ve come from Yoma to take part in this opportunity. Continue with your Yoma account to open it. New
+          here? We&apos;ll ask you to choose a PIN to keep your account and your earnings safe.
+        </ChoiceDialog>
+      )}
     </GuestGuard>
   );
 }
