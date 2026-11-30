@@ -38,6 +38,7 @@ const mocks = vi.hoisted(() => {
     },
     getLinkStatus: vi.fn(),
     bindLink: vi.fn(),
+    verifyHandOff: vi.fn(),
     successToast: vi.fn(),
   };
 });
@@ -47,7 +48,11 @@ vi.mock('next/link', () => ({ default: (props: { children: unknown }) => props.c
 vi.mock('@components/Toast/Toast', () => ({ successToast: mocks.successToast }));
 vi.mock('@components/GradientBand/GradientBand', () => ({ default: () => null }));
 vi.mock('@components/Icons/icons', () => ({ LogInIcon: () => null }));
-vi.mock('lib/yomaSync/client', () => ({ getLinkStatus: mocks.getLinkStatus, bindLink: mocks.bindLink }));
+vi.mock('lib/yomaSync/client', () => ({
+  getLinkStatus: mocks.getLinkStatus,
+  bindLink: mocks.bindLink,
+  verifyHandOff: mocks.verifyHandOff,
+}));
 vi.mock('lib/analytics/client', () => ({
   track: vi.fn(),
   identify: vi.fn(),
@@ -91,11 +96,11 @@ import { takePendingSignIn } from 'lib/authHub/pkce';
 import { takeSwitchAccount } from 'lib/authHub/signInFlow';
 import { peekReturnTo, saveReturnTo } from '@utils/returnTo';
 import {
-  markAutoSignInStarted,
+  markSignInOffered,
   markAutoSwitched,
   peekHandOff,
   saveHandOff,
-  wasAutoSignInStarted,
+  wasSignInOffered,
   wasAutoSwitched,
 } from '@utils/yomaLink';
 
@@ -106,6 +111,7 @@ const OLD_DID = 'did:ixo:ixo1old';
 const NEW_DID = 'did:ixo:ixo1new';
 const SWITCHING = 'Switching to your Yoma account';
 const NOT_RIGHT = 'Not the right account';
+const WELCOME = 'Welcome from Yoma';
 
 let browser: FakeBrowser;
 let auth: AuthContextType;
@@ -163,6 +169,8 @@ beforeEach(() => {
   mocks.bound = { email: null, yomaId: null, contact: null };
   mocks.getLinkStatus.mockReset().mockImplementation(async () => mocks.status);
   mocks.bindLink.mockReset().mockImplementation(async () => mocks.bound);
+  // The worker confirms the hand-off unless a test says otherwise.
+  mocks.verifyHandOff.mockReset().mockResolvedValue(true);
   mocks.successToast.mockReset();
   mocks.router.replace.mockReset();
 });
@@ -171,7 +179,7 @@ afterEach(() => {
 });
 
 describe('not signed in, arriving from Yoma', () => {
-  it('signs in by itself and lands on the opportunity; the hand-off is forwarded with bind', async () => {
+  it('welcome dialog, "Continue with Yoma", a new account (PIN at the hub) lands on the opportunity and links', async () => {
     // The worker's redirect: the provider keeps the hand-off and strips it from the address.
     const redirect = `${ENTITY}?yref=pu-1&ysig=${HAND_OFF.ysig}&yexp=${HAND_OFF.yexp}`;
     await load(redirect, createElement(AuthGuard, null, 'opportunity'));
@@ -184,7 +192,11 @@ describe('not signed in, arriving from Yoma', () => {
 
     const page = await load('/auth', createElement(AuthPage));
     await settle();
-    expect(page.text()).toContain('Signing you in with your Yoma account');
+    // Nothing starts by itself: the welcome dialog explains what comes next.
+    expect(page.text()).toContain(WELCOME);
+    expect(browser.window.location.href).toBe('https://jambo.test/auth');
+    await act(async () => page.button('Continue with Yoma').props.onClick());
+    await settle();
     const hub = new URL(browser.window.location.href);
     expect(hub.pathname).toBe('/api/auth/login');
     expect(hub.searchParams.get('sso_provider')).toBe('yoma');
@@ -196,22 +208,67 @@ describe('not signed in, arriving from Yoma', () => {
     mocks.bound = { email: 'e', yomaId: 'pu-1', contact: 'email' };
     await load(redirect);
     expect(peekHandOff()).toEqual(HAND_OFF);
-    expect(wasAutoSignInStarted(HAND_OFF)).toBe(true);
+    expect(wasSignInOffered(HAND_OFF)).toBe(true);
     await signIn(NEW_DID, 'yoma');
     expect(mocks.bindLink).toHaveBeenCalledWith(NEW_DID, { authProvider: 'yoma', handOff: HAND_OFF });
     expect(mocks.successToast).toHaveBeenCalledWith('Yoma account connected');
     expect(peekHandOff()).toBeNull();
-    expect(wasAutoSignInStarted(HAND_OFF)).toBe(false);
+    expect(wasSignInOffered(HAND_OFF)).toBe(false);
+    expect(mocks.verifyHandOff).not.toHaveBeenCalled();
+  });
+
+  it('"Not now", then the page\'s button later: lands on the opportunity and links', async () => {
+    const redirect = `${ENTITY}?yref=pu-1&ysig=${HAND_OFF.ysig}&yexp=${HAND_OFF.yexp}`;
+    await load(redirect, createElement(AuthGuard, null, 'opportunity'));
+
+    const page = await load('/auth', createElement(AuthPage));
+    await settle();
+    await act(async () => page.button('Not now').props.onClick());
+    expect(page.text()).not.toContain(WELCOME);
+    expect(page.text()).toContain('joining from Yoma');
+    expect(peekHandOff()).toEqual(HAND_OFF);
+
+    await act(async () => page.button('Login with Yoma').props.onClick());
+    await settle();
+    const hub = new URL(browser.window.location.href);
+    expect(hub.pathname).toBe('/api/auth/login');
+    expect(hub.searchParams.has('prompt')).toBe(false);
+    expect(takePendingSignIn(hub.searchParams.get('state'))?.returnTo).toBe(redirect);
+
+    mocks.bound = { email: 'e', yomaId: 'pu-1', contact: 'email' };
+    await load(redirect);
+    await signIn(NEW_DID, 'yoma');
+    expect(mocks.successToast).toHaveBeenCalledWith('Yoma account connected');
+    expect(peekHandOff()).toBeNull();
+  });
+
+  it('signed in as someone else after "Continue": the choice, never an automatic switch', async () => {
+    saveHandOff(HAND_OFF);
+    saveReturnTo(ENTITY);
+    const page = await load('/auth', createElement(AuthPage));
+    await settle();
+    await act(async () => page.button('Continue with Yoma').props.onClick());
+    await settle();
+
+    mocks.status = { email: 'e', yomaId: 'pu-OTHER', contact: 'email' };
+    const after = await load(ENTITY);
+    await signIn(OLD_DID, 'yoma');
+    expect(after.text()).toContain(NOT_RIGHT);
+    expect(after.text()).not.toContain(SWITCHING);
+    expect(mocks.verifyHandOff).not.toHaveBeenCalled();
   });
 });
 
 describe('signed in as a different account (a session older than the click on Yoma)', () => {
   for (const oldProvider of ['yoma', 'workos']) {
-    it(`switches by itself (old ${oldProvider} account): local sign-out only, then /auth signs the Yoma account in`, async () => {
+    it(`a hand-off the worker confirms switches by itself (old ${oldProvider} account): local sign-out only, then /auth signs the Yoma account in`, async () => {
       saveHandOff(HAND_OFF);
       mocks.status = { email: 'e', yomaId: 'pu-OTHER', contact: 'email' };
       const page = await load(ENTITY);
       await signIn(OLD_DID, oldProvider);
+      // Asked only now, at the mismatch, with the hand-off exactly as captured.
+      expect(mocks.verifyHandOff).toHaveBeenCalledTimes(1);
+      expect(mocks.verifyHandOff).toHaveBeenCalledWith(OLD_DID, HAND_OFF);
 
       expect(page.text()).toContain(SWITCHING);
       expect(page.text()).not.toContain(NOT_RIGHT);
@@ -224,9 +281,10 @@ describe('signed in as a different account (a session older than the click on Yo
       expect(peekReturnTo()).toBe(ENTITY);
       expect(peekHandOff()).toEqual(HAND_OFF);
 
-      // /auth: the automatic Yoma sign-in, default prompt, deep link kept with it.
-      await load('/auth', createElement(AuthPage));
+      // /auth: the automatic Yoma sign-in (explained by "Switching…", so no welcome dialog), default prompt, deep link kept with it.
+      const authPage = await load('/auth', createElement(AuthPage));
       await settle();
+      expect(authPage.text()).not.toContain(WELCOME);
       const hub = new URL(browser.window.location.href);
       expect(hub.searchParams.get('sso_provider')).toBe('yoma');
       expect(hub.searchParams.has('prompt')).toBe(false);
@@ -242,7 +300,33 @@ describe('signed in as a different account (a session older than the click on Yo
       expect(after.text()).not.toContain(NOT_RIGHT);
       expect(peekHandOff()).toBeNull();
       expect(wasAutoSwitched(HAND_OFF)).toBe(false);
-      expect(wasAutoSignInStarted(HAND_OFF)).toBe(false);
+      expect(wasSignInOffered(HAND_OFF)).toBe(false);
+    });
+  }
+
+  for (const [label, answer] of [
+    ['answers valid: false', async () => false],
+    ['cannot be reached, times out or has no verify route yet (404)', async () => false],
+    [
+      'check throws (never expected: verifyHandOff answers false itself)',
+      async () => {
+        throw new Error('boom');
+      },
+    ],
+  ] as const) {
+    it(`a signed-looking hand-off the worker ${label}: the choice, session kept`, async () => {
+      mocks.verifyHandOff.mockImplementation(answer);
+      saveHandOff(HAND_OFF);
+      mocks.status = { email: 'e', yomaId: 'pu-OTHER', contact: 'email' };
+      const page = await load(ENTITY);
+      await signIn(OLD_DID, 'yoma');
+      await finishLogout();
+      expect(mocks.verifyHandOff).toHaveBeenCalledTimes(1);
+      expect(page.text()).toContain(NOT_RIGHT);
+      expect(page.text()).not.toContain(SWITCHING);
+      expect(auth.isLoggedIn).toBe(true);
+      expect(browser.window.location.href).toBe('https://jambo.test' + ENTITY);
+      expect(wasAutoSwitched(HAND_OFF)).toBe(false);
     });
   }
 
@@ -271,6 +355,8 @@ describe('signed in as a different account (a session older than the click on Yo
       expect(auth.isLoggedIn).toBe(true);
       expect(browser.window.location.href).toBe('https://jambo.test' + ENTITY);
       expect(wasAutoSwitched(handOff)).toBe(false);
+      // The cheap shape check stops it before any call to the worker.
+      expect(mocks.verifyHandOff).not.toHaveBeenCalled();
     });
   }
 
@@ -282,6 +368,7 @@ describe('signed in as a different account (a session older than the click on Yo
     expect(peekHandOff()).toEqual({ yref: 'someone-else', ysig: null, yexp: null });
     expect(page.text()).toContain(NOT_RIGHT);
     expect(auth.isLoggedIn).toBe(true);
+    expect(mocks.verifyHandOff).not.toHaveBeenCalled();
   });
 
   it('no Yoma sign-in configured: the choice, as before', async () => {
@@ -295,11 +382,11 @@ describe('signed in as a different account (a session older than the click on Yo
   });
 });
 
-describe('still the wrong account after the automatic sign-in: the choice, never a loop', () => {
+describe('still the wrong account after the sign-in this hand-off offered: the choice, never a loop', () => {
   async function wrongAfterAutoSignIn(): Promise<Rendered> {
     saveHandOff(HAND_OFF);
     saveReturnTo(ENTITY);
-    markAutoSignInStarted(HAND_OFF);
+    markSignInOffered(HAND_OFF);
     mocks.status = { email: 'e', yomaId: 'pu-OTHER', contact: 'email' };
     const page = await load(ENTITY);
     await signIn(OLD_DID, 'yoma');
@@ -312,6 +399,7 @@ describe('still the wrong account after the automatic sign-in: the choice, never
     expect(page.buttons()).toEqual(['Log out and switch account', 'Continue with this account']);
     expect(page.text()).not.toContain(SWITCHING);
     expect(wasAutoSwitched(HAND_OFF)).toBe(false);
+    expect(mocks.verifyHandOff).not.toHaveBeenCalled();
   });
 
   it('also after one automatic switch (whatever started the sign-in)', async () => {
@@ -346,7 +434,7 @@ describe('still the wrong account after the automatic sign-in: the choice, never
     await act(async () => page.button('Continue with this account').props.onClick());
     expect(page.text()).not.toContain(NOT_RIGHT);
     expect(peekHandOff()).toBeNull();
-    expect(wasAutoSignInStarted(HAND_OFF)).toBe(false);
+    expect(wasSignInOffered(HAND_OFF)).toBe(false);
   });
 });
 
@@ -363,7 +451,7 @@ describe('unchanged around it', () => {
 
   it('a clean logout clears the deep link, the hand-off and its markers', async () => {
     saveHandOff(HAND_OFF);
-    markAutoSignInStarted(HAND_OFF);
+    markSignInOffered(HAND_OFF);
     markAutoSwitched(HAND_OFF);
     mocks.status = { email: 'e', yomaId: null, contact: 'email' };
     await load('/settings');
@@ -375,7 +463,7 @@ describe('unchanged around it', () => {
     await finishLogout();
     expect(peekReturnTo()).toBeNull();
     expect(peekHandOff()).toBeNull();
-    expect(wasAutoSignInStarted(HAND_OFF)).toBe(false);
+    expect(wasSignInOffered(HAND_OFF)).toBe(false);
     expect(wasAutoSwitched(HAND_OFF)).toBe(false);
     expect(browser.window.location.href).toBe('/ixo');
   });

@@ -48,13 +48,15 @@ import AuthPage from '../../pages/auth/index';
 import IxoSignInPage from '../../pages/ixo';
 import { markSwitchAccount } from './signInFlow';
 import { takePendingSignIn } from './pkce';
-import { markAutoSignInStarted, saveHandOff, wasAutoSignInStarted } from '@utils/yomaLink';
+import { markAutoSwitched, markSignInOffered, saveHandOff, wasSignInOffered } from '@utils/yomaLink';
 import { saveReturnTo } from '@utils/returnTo';
 
 // Shaped like a hand-off the worker signs: a 43-character base64url ysig, yexp an hour ahead.
 const HAND_OFF = { yref: 'pu-1', ysig: 'Ab9_-'.repeat(8) + 'xyz', yexp: String(Math.floor(Date.now() / 1000) + 3600) };
 const DEEP_LINK = '/entities/did:ixo:entity:abc';
 const AUTO_LINE = 'Signing you in with your Yoma account';
+const WELCOME = 'Welcome from Yoma';
+const PAGE_BUTTON = 'Login with Yoma';
 
 let browser: FakeBrowser;
 let fire: (type: string, event: unknown) => void;
@@ -81,52 +83,109 @@ function query(url: string): URLSearchParams {
   return new URL(url).searchParams;
 }
 
-describe('/auth signs in by itself for a hand-off from Yoma', () => {
-  it('starts one default Yoma sign-in (no forced prompt=login), keeping the deep link with it', async () => {
+describe('/auth welcomes a hand-off from Yoma, and starts nothing without a click', () => {
+  it('shows the welcome dialog over the page, and starts no sign-in by itself', async () => {
     arriveFromYoma();
     const page = await render(createElement(AuthPage));
+
+    expect(flags.starts).toHaveLength(0);
+    expect(page.text()).toContain(WELCOME);
+    expect(page.text()).toContain('choose a PIN');
+    expect(page.text()).not.toContain(AUTO_LINE);
+    // The page's own button stays under the dialog; the dialog's two choices come after it.
+    expect(page.buttons()).toEqual([PAGE_BUTTON, 'Continue with Yoma', 'Not now']);
+    expect(wasSignInOffered(HAND_OFF)).toBe(true);
+    // An accessible modal dialog, named and described by its own text.
+    const dialog = page.renderer.root.find((node) => node.props.role === 'dialog');
+    expect(dialog.props['aria-modal']).toBe('true');
+    const title = page.renderer.root.find((node) => node.props.id === dialog.props['aria-labelledby']);
+    expect(title.children).toEqual([WELCOME]);
+    expect(page.renderer.root.findAll((node) => node.props.id === dialog.props['aria-describedby'])).toHaveLength(1);
+  });
+
+  it('"Continue with Yoma": one default Yoma sign-in (no forced prompt=login), the deep link kept with it', async () => {
+    arriveFromYoma();
+    const page = await render(createElement(AuthPage));
+    await act(async () => page.button('Continue with Yoma').props.onClick());
+    await settle();
 
     expect(flags.starts).toHaveLength(1);
     expect(flags.starts[0].options).toBeUndefined();
     const params = query(flags.starts[0].url);
     expect(params.get('sso_provider')).toBe('yoma');
     expect(params.has('prompt')).toBe(false);
-    expect(wasAutoSignInStarted(HAND_OFF)).toBe(true);
-    // The calm line stands where the button would be.
-    expect(page.text()).toContain(AUTO_LINE);
-    expect(page.buttons()).toEqual([]);
+    // The redirecting state: both choices disabled while the page leaves.
+    expect(page.button('Opening Yoma').props.disabled).toBe(true);
+    expect(page.button('Not now').props.disabled).toBe(true);
     // The deep link travels with the sign-in (it survives a hub PIN setup and a finish in another tab).
     expect(takePendingSignIn(params.get('state'))?.returnTo).toBe(DEEP_LINK);
   });
 
-  it('waits for the session state, and never starts for someone already signed in', async () => {
+  for (const [label, close] of [
+    ['"Not now"', async (page: Awaited<ReturnType<typeof render>>) => page.button('Not now').props.onClick()],
+    ['Escape', async () => fire('keydown', { key: 'Escape' })],
+  ] as const) {
+    it(`${label}: the normal page with its button and the Yoma line; the button then signs in as Continue would`, async () => {
+      arriveFromYoma();
+      const page = await render(createElement(AuthPage));
+      await act(async () => close(page));
+      await settle();
+
+      expect(page.text()).not.toContain(WELCOME);
+      expect(page.text()).toContain('joining from Yoma');
+      expect(page.buttons()).toEqual([PAGE_BUTTON]);
+      expect(flags.starts).toHaveLength(0);
+
+      await act(async () => page.button(PAGE_BUTTON).props.onClick());
+      await settle();
+      expect(flags.starts).toHaveLength(1);
+      expect(flags.starts[0].options).toBeUndefined();
+      expect(takePendingSignIn(query(flags.starts[0].url).get('state'))?.returnTo).toBe(DEEP_LINK);
+    });
+  }
+
+  it('once per hand-off in this tab: not again on a reload, a cancelled sign-in or a return to the page', async () => {
+    arriveFromYoma();
+    const first = await render(createElement(AuthPage));
+    await act(async () => first.button('Not now').props.onClick());
+    first.renderer.unmount();
+
+    const again = await render(createElement(AuthPage));
+    expect(again.text()).not.toContain(WELCOME);
+    expect(again.buttons()).toEqual([PAGE_BUTTON]);
+    expect(flags.starts).toHaveLength(0);
+  });
+
+  it('waits for the session state, and never shows for someone already signed in', async () => {
     arriveFromYoma();
     flags.auth = { isLoading: true, isLoggedIn: false };
     const page = await render(createElement(AuthPage));
-    expect(flags.starts).toHaveLength(0);
+    expect(wasSignInOffered(HAND_OFF)).toBe(false);
 
     flags.auth = { isLoading: false, isLoggedIn: true };
     await act(async () => page.renderer.update(createElement(AuthPage)));
     await settle();
     expect(flags.starts).toHaveLength(0);
-    expect(wasAutoSignInStarted(HAND_OFF)).toBe(false);
+    expect(wasSignInOffered(HAND_OFF)).toBe(false);
   });
 
-  it('starts once the session state is known to be signed out', async () => {
+  it('shows once the session state is known to be signed out', async () => {
     arriveFromYoma();
     flags.auth = { isLoading: true, isLoggedIn: false };
     const page = await render(createElement(AuthPage));
     flags.auth = { isLoading: false, isLoggedIn: false };
     await act(async () => page.renderer.update(createElement(AuthPage)));
     await settle();
-    expect(flags.starts).toHaveLength(1);
+    expect(page.text()).toContain(WELCOME);
+    expect(flags.starts).toHaveLength(0);
   });
 
-  it("no hand-off: today's page, no automatic start", async () => {
+  it("no hand-off: today's page, no dialog", async () => {
     saveReturnTo(DEEP_LINK);
     const page = await render(createElement(AuthPage));
     expect(flags.starts).toHaveLength(0);
-    expect(page.buttons()).toEqual(['Login with Yoma']);
+    expect(page.buttons()).toEqual([PAGE_BUTTON]);
+    expect(page.text()).not.toContain(WELCOME);
     expect(page.text()).not.toContain(AUTO_LINE);
   });
 
@@ -136,93 +195,135 @@ describe('/auth signs in by itself for a hand-off from Yoma', () => {
     ['expired', { ...HAND_OFF, yexp: String(Math.floor(Date.now() / 1000) - 1) }],
     ['expiry beyond what the worker signs', { ...HAND_OFF, yexp: '9999999999' }],
   ] as const) {
-    it(`a ${label} hand-off: the button, no automatic start`, async () => {
+    it(`a ${label} hand-off: the welcome dialog too (it needs a click), never a start by itself`, async () => {
       saveReturnTo(DEEP_LINK);
       saveHandOff(handOff);
       const page = await render(createElement(AuthPage));
       expect(flags.starts).toHaveLength(0);
-      expect(page.buttons()).toEqual(['Login with Yoma']);
-      // Still a Yoma arrival: the explanation stays.
-      expect(page.text()).toContain('joining from Yoma');
+      expect(page.text()).toContain(WELCOME);
     });
   }
 
-  it('no Yoma sign-in configured: no automatic start', async () => {
+  it('no Yoma sign-in configured: no dialog, the email line and button as before', async () => {
     arriveFromYoma();
     flags.yoma = false;
     const page = await render(createElement(AuthPage));
     expect(flags.starts).toHaveLength(0);
+    expect(page.text()).not.toContain(WELCOME);
     expect(page.buttons()).toEqual(['Sign in']);
   });
 
-  it('/auth?error: the error and the button, no automatic start', async () => {
+  it('/auth?error: the error and the button, no dialog', async () => {
     arriveFromYoma();
     browser.window.location.search = '?error=access_denied';
     flags.query = { error: 'access_denied' };
     const page = await render(createElement(AuthPage));
     expect(flags.starts).toHaveLength(0);
+    expect(page.text()).not.toContain(WELCOME);
     expect(page.text()).toContain("Sign-in didn't complete. Please try again.");
     expect(page.buttons()).toEqual(['Try Again']);
   });
 
-  it('after the automatic start (a cancelled or failed sign-in, Try Again, a reload): the button, never again', async () => {
+  it('"Continue" that fails to start: the dialog closes, the error and the button, and it does not come back', async () => {
     arriveFromYoma();
-    markAutoSignInStarted(HAND_OFF);
+    flags.failStart = true;
     const page = await render(createElement(AuthPage));
-    expect(flags.starts).toHaveLength(0);
-    expect(page.buttons()).toEqual(['Login with Yoma']);
+    await act(async () => page.button('Continue with Yoma').props.onClick());
+    await settle();
+    expect(page.text()).not.toContain(WELCOME);
+    expect(page.text()).toContain("Sign-in couldn't start in this browser.");
+    expect(page.buttons()).toEqual([PAGE_BUTTON]);
+    expect(page.button(PAGE_BUTTON).props.disabled).toBe(false);
 
-    // The button still works, with the default options.
-    await act(async () => page.button('Login with Yoma').props.onClick());
+    flags.failStart = false;
+    page.renderer.unmount();
+    const again = await render(createElement(AuthPage));
+    expect(again.text()).not.toContain(WELCOME);
+    expect(flags.starts).toHaveLength(0);
+  });
+
+  it('back-button restore from the back-forward cache: the page with its button, enabled, no dialog', async () => {
+    arriveFromYoma();
+    const page = await render(createElement(AuthPage));
+    await act(async () => page.button('Continue with Yoma').props.onClick());
     await settle();
     expect(flags.starts).toHaveLength(1);
+    await act(async () => fire('pageshow', { persisted: true }));
+    expect(page.text()).not.toContain(WELCOME);
+    expect(page.buttons()).toEqual([PAGE_BUTTON]);
+    expect(page.button(PAGE_BUTTON).props.disabled).toBe(false);
+    expect(flags.starts).toHaveLength(1);
+  });
+
+  it('a newer hand-off is welcomed afresh', async () => {
+    arriveFromYoma();
+    markSignInOffered(HAND_OFF);
+    saveHandOff({ ...HAND_OFF, yexp: String(Number(HAND_OFF.yexp) + 60) });
+    const page = await render(createElement(AuthPage));
+    expect(page.text()).toContain(WELCOME);
+  });
+
+  it('"Log out and switch account" return wins: prompt=login, exactly as before, no dialog', async () => {
+    arriveFromYoma();
+    markSwitchAccount('yoma');
+    const page = await render(createElement(AuthPage));
+    expect(flags.starts).toHaveLength(1);
+    expect(flags.starts[0].options).toEqual({ ssoProvider: 'yoma', prompt: 'login' });
+    expect(query(flags.starts[0].url).get('prompt')).toBe('login');
+    expect(page.text()).not.toContain(WELCOME);
+    expect(wasSignInOffered(HAND_OFF)).toBe(false);
+  });
+});
+
+describe('/auth right after an automatic account switch: signs in by itself, no dialog', () => {
+  it('starts one default Yoma sign-in with the deep link, the calm line where the button would be', async () => {
+    arriveFromYoma();
+    markAutoSwitched(HAND_OFF);
+    const page = await render(createElement(AuthPage));
+
+    expect(flags.starts).toHaveLength(1);
     expect(flags.starts[0].options).toBeUndefined();
+    const params = query(flags.starts[0].url);
+    expect(params.get('sso_provider')).toBe('yoma');
+    expect(params.has('prompt')).toBe(false);
+    expect(page.text()).toContain(AUTO_LINE);
+    expect(page.text()).not.toContain(WELCOME);
+    expect(page.buttons()).toEqual([]);
+    expect(takePendingSignIn(params.get('state'))?.returnTo).toBe(DEEP_LINK);
+  });
+
+  it('only once: after a cancelled or failed sign-in, the button', async () => {
+    arriveFromYoma();
+    markAutoSwitched(HAND_OFF);
+    markSignInOffered(HAND_OFF);
+    const page = await render(createElement(AuthPage));
+    expect(flags.starts).toHaveLength(0);
+    expect(page.text()).not.toContain(WELCOME);
+    expect(page.buttons()).toEqual([PAGE_BUTTON]);
   });
 
   it('a start that fails: the error and the button, no second start', async () => {
     arriveFromYoma();
+    markAutoSwitched(HAND_OFF);
     flags.failStart = true;
     const page = await render(createElement(AuthPage));
     expect(page.text()).toContain("Sign-in couldn't start in this browser.");
-    expect(page.buttons()).toEqual(['Login with Yoma']);
-    expect(page.button('Login with Yoma').props.disabled).toBe(false);
-
+    expect(page.buttons()).toEqual([PAGE_BUTTON]);
     flags.failStart = false;
-    await act(async () => page.renderer.update(createElement(AuthPage)));
-    await settle();
-    expect(flags.starts).toHaveLength(0);
-    // And a fresh visit of the page does not start either.
     page.renderer.unmount();
     await render(createElement(AuthPage));
     expect(flags.starts).toHaveLength(0);
   });
 
-  it('back-button restore from the back-forward cache: the button, enabled, no new start', async () => {
+  it('back-button restore: the button, enabled, no new start', async () => {
     arriveFromYoma();
+    markAutoSwitched(HAND_OFF);
     const page = await render(createElement(AuthPage));
     expect(flags.starts).toHaveLength(1);
     await act(async () => fire('pageshow', { persisted: true }));
-    expect(page.buttons()).toEqual(['Login with Yoma']);
-    expect(page.button('Login with Yoma').props.disabled).toBe(false);
+    expect(page.buttons()).toEqual([PAGE_BUTTON]);
+    expect(page.button(PAGE_BUTTON).props.disabled).toBe(false);
     expect(flags.starts).toHaveLength(1);
-  });
-
-  it('a newer hand-off starts fresh', async () => {
-    arriveFromYoma();
-    markAutoSignInStarted(HAND_OFF);
-    saveHandOff({ ...HAND_OFF, yexp: String(Number(HAND_OFF.yexp) + 60) });
-    await render(createElement(AuthPage));
-    expect(flags.starts).toHaveLength(1);
-  });
-
-  it('"Log out and switch account" return wins: prompt=login, exactly as before, and only that start', async () => {
-    arriveFromYoma();
-    markSwitchAccount('yoma');
-    await render(createElement(AuthPage));
-    expect(flags.starts).toHaveLength(1);
-    expect(flags.starts[0].options).toEqual({ ssoProvider: 'yoma', prompt: 'login' });
-    expect(query(flags.starts[0].url).get('prompt')).toBe('login');
-    expect(wasAutoSignInStarted(HAND_OFF)).toBe(false);
   });
 });
 
