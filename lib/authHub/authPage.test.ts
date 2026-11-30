@@ -48,7 +48,15 @@ import AuthPage from '../../pages/auth/index';
 import IxoSignInPage from '../../pages/ixo';
 import { markSwitchAccount } from './signInFlow';
 import { takePendingSignIn } from './pkce';
-import { markAutoSwitched, markSignInOffered, saveHandOff, wasSignInOffered } from '@utils/yomaLink';
+import { completeAuthHubCallback } from './callback';
+import {
+  markAutoSwitched,
+  markSignInOffered,
+  mismatchAction,
+  peekHandOff,
+  saveHandOff,
+  wasSignInOffered,
+} from '@utils/yomaLink';
 import { saveReturnTo } from '@utils/returnTo';
 
 // Shaped like a hand-off the worker signs: a 43-character base64url ysig, yexp an hour ahead.
@@ -57,6 +65,7 @@ const DEEP_LINK = '/entities/did:ixo:entity:abc';
 const AUTO_LINE = 'Signing you in with your Yoma account';
 const WELCOME = 'Welcome from Yoma';
 const PAGE_BUTTON = 'Login with Yoma';
+const IXO_BUTTON = 'Sign in with IXO';
 
 let browser: FakeBrowser;
 let fire: (type: string, event: unknown) => void;
@@ -93,7 +102,7 @@ describe('/auth welcomes a hand-off from Yoma, and starts nothing without a clic
     expect(page.text()).toContain('choose a PIN');
     expect(page.text()).not.toContain(AUTO_LINE);
     // The page's own button stays under the dialog; the dialog's two choices come after it.
-    expect(page.buttons()).toEqual([PAGE_BUTTON, 'Continue with Yoma', 'Not now']);
+    expect(page.buttons()).toEqual([PAGE_BUTTON, IXO_BUTTON, 'Continue with Yoma', 'Not now']);
     expect(wasSignInOffered(HAND_OFF)).toBe(true);
     // An accessible modal dialog, named and described by its own text.
     const dialog = page.renderer.root.find((node) => node.props.role === 'dialog');
@@ -133,7 +142,7 @@ describe('/auth welcomes a hand-off from Yoma, and starts nothing without a clic
 
       expect(page.text()).not.toContain(WELCOME);
       expect(page.text()).toContain('joining from Yoma');
-      expect(page.buttons()).toEqual([PAGE_BUTTON]);
+      expect(page.buttons()).toEqual([PAGE_BUTTON, IXO_BUTTON]);
       expect(flags.starts).toHaveLength(0);
 
       await act(async () => page.button(PAGE_BUTTON).props.onClick());
@@ -152,7 +161,7 @@ describe('/auth welcomes a hand-off from Yoma, and starts nothing without a clic
 
     const again = await render(createElement(AuthPage));
     expect(again.text()).not.toContain(WELCOME);
-    expect(again.buttons()).toEqual([PAGE_BUTTON]);
+    expect(again.buttons()).toEqual([PAGE_BUTTON, IXO_BUTTON]);
     expect(flags.starts).toHaveLength(0);
   });
 
@@ -184,7 +193,7 @@ describe('/auth welcomes a hand-off from Yoma, and starts nothing without a clic
     saveReturnTo(DEEP_LINK);
     const page = await render(createElement(AuthPage));
     expect(flags.starts).toHaveLength(0);
-    expect(page.buttons()).toEqual([PAGE_BUTTON]);
+    expect(page.buttons()).toEqual([PAGE_BUTTON, IXO_BUTTON]);
     expect(page.text()).not.toContain(WELCOME);
     expect(page.text()).not.toContain(AUTO_LINE);
   });
@@ -221,7 +230,7 @@ describe('/auth welcomes a hand-off from Yoma, and starts nothing without a clic
     expect(flags.starts).toHaveLength(0);
     expect(page.text()).not.toContain(WELCOME);
     expect(page.text()).toContain("Sign-in didn't complete. Please try again.");
-    expect(page.buttons()).toEqual(['Try Again']);
+    expect(page.buttons()).toEqual(['Try Again', IXO_BUTTON]);
   });
 
   it('"Continue" that fails to start: the dialog closes, the error and the button, and it does not come back', async () => {
@@ -232,7 +241,7 @@ describe('/auth welcomes a hand-off from Yoma, and starts nothing without a clic
     await settle();
     expect(page.text()).not.toContain(WELCOME);
     expect(page.text()).toContain("Sign-in couldn't start in this browser.");
-    expect(page.buttons()).toEqual([PAGE_BUTTON]);
+    expect(page.buttons()).toEqual([PAGE_BUTTON, IXO_BUTTON]);
     expect(page.button(PAGE_BUTTON).props.disabled).toBe(false);
 
     flags.failStart = false;
@@ -250,7 +259,7 @@ describe('/auth welcomes a hand-off from Yoma, and starts nothing without a clic
     expect(flags.starts).toHaveLength(1);
     await act(async () => fire('pageshow', { persisted: true }));
     expect(page.text()).not.toContain(WELCOME);
-    expect(page.buttons()).toEqual([PAGE_BUTTON]);
+    expect(page.buttons()).toEqual([PAGE_BUTTON, IXO_BUTTON]);
     expect(page.button(PAGE_BUTTON).props.disabled).toBe(false);
     expect(flags.starts).toHaveLength(1);
   });
@@ -299,7 +308,7 @@ describe('/auth right after an automatic account switch: signs in by itself, no 
     const page = await render(createElement(AuthPage));
     expect(flags.starts).toHaveLength(0);
     expect(page.text()).not.toContain(WELCOME);
-    expect(page.buttons()).toEqual([PAGE_BUTTON]);
+    expect(page.buttons()).toEqual([PAGE_BUTTON, IXO_BUTTON]);
   });
 
   it('a start that fails: the error and the button, no second start', async () => {
@@ -308,7 +317,7 @@ describe('/auth right after an automatic account switch: signs in by itself, no 
     flags.failStart = true;
     const page = await render(createElement(AuthPage));
     expect(page.text()).toContain("Sign-in couldn't start in this browser.");
-    expect(page.buttons()).toEqual([PAGE_BUTTON]);
+    expect(page.buttons()).toEqual([PAGE_BUTTON, IXO_BUTTON]);
     flags.failStart = false;
     page.renderer.unmount();
     await render(createElement(AuthPage));
@@ -321,9 +330,74 @@ describe('/auth right after an automatic account switch: signs in by itself, no 
     const page = await render(createElement(AuthPage));
     expect(flags.starts).toHaveLength(1);
     await act(async () => fire('pageshow', { persisted: true }));
-    expect(page.buttons()).toEqual([PAGE_BUTTON]);
+    expect(page.buttons()).toEqual([PAGE_BUTTON, IXO_BUTTON]);
     expect(page.button(PAGE_BUTTON).props.disabled).toBe(false);
     expect(flags.starts).toHaveLength(1);
+  });
+});
+
+describe('/auth "Sign in with IXO" with a Yoma hand-off (the rest: ./authPageIxoSignIn.test.ts)', () => {
+  /** Back from the hub on /auth/callback for the sign-in just started; what the callback finishes with. */
+  async function finishAtCallback(url: string) {
+    const state = query(url).get('state') ?? '';
+    browser.window.history.replaceState(null, '', `/auth/callback?code=c1&state=${encodeURIComponent(state)}`);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ address: 'ixo1abc', did: 'did:ixo:ixo1abc' }), { status: 200 })),
+    );
+    return completeAuthHubCallback();
+  }
+
+  /** Taps "Sign in with IXO" and waits for the start (its PKCE hash can take a macrotask under load). */
+  async function tapIxo(page: Awaited<ReturnType<typeof render>>) {
+    const before = flags.starts.length;
+    await act(async () => page.button(IXO_BUTTON).props.onClick());
+    await act(async () => {
+      await vi.waitFor(() => expect(flags.starts.length).toBe(before + 1));
+    });
+    await settle();
+  }
+
+  it('with the welcome dialog closed ("Not now"): both buttons; an IXO sign-in keeps the hand-off and the deep link', async () => {
+    arriveFromYoma();
+    const page = await render(createElement(AuthPage));
+    await act(async () => page.button('Not now').props.onClick());
+    await settle();
+    expect(page.buttons()).toEqual([PAGE_BUTTON, IXO_BUTTON]);
+
+    await tapIxo(page);
+    expect(flags.starts).toHaveLength(1);
+    expect(flags.starts[0].options).toEqual({ viaYoma: false });
+    expect(query(flags.starts[0].url).has('sso_provider')).toBe(false);
+    // The hand-off stays, so the link check compares the account after sign-in, and a
+    // mismatch gets the "Not the right account" choice, never an automatic switch.
+    expect(peekHandOff()).toEqual(HAND_OFF);
+    expect(mismatchAction(HAND_OFF, true)).toBe('ask');
+    const result = await finishAtCallback(flags.starts[0].url);
+    expect(result).toMatchObject({ kind: 'session', returnTo: DEEP_LINK });
+  });
+
+  it('a hand-off with no dialog shown (an error on the page): the IXO sign-in still counts as offered, so "Not the right account" follows', async () => {
+    arriveFromYoma();
+    browser.window.location.search = '?error=access_denied';
+    flags.query = { error: 'access_denied' };
+    const page = await render(createElement(AuthPage));
+    expect(page.text()).not.toContain(WELCOME);
+    expect(page.buttons()).toEqual(['Try Again', IXO_BUTTON]);
+    expect(mismatchAction(HAND_OFF, true)).toBe('verify');
+
+    await tapIxo(page);
+    expect(flags.starts).toHaveLength(1);
+    expect(peekHandOff()).toEqual(HAND_OFF);
+    expect(mismatchAction(HAND_OFF, true)).toBe('ask');
+  });
+
+  it('not shown while the page signs in by itself after an automatic switch', async () => {
+    arriveFromYoma();
+    markAutoSwitched(HAND_OFF);
+    const page = await render(createElement(AuthPage));
+    expect(page.text()).toContain(AUTO_LINE);
+    expect(page.buttons()).toEqual([]);
   });
 });
 
