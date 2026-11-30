@@ -221,8 +221,8 @@ export const YomaLinkProvider = ({ children }: HTMLAttributes<HTMLDivElement>) =
           onSecondary={handleContinue}
           busy={loggingOut}
         >
-          You came here from Yoma, but you&apos;re signed in with a different account from the Yoma account this link
-          was made for. To earn your Yoma reward, log out and sign in with that Yoma account.
+          You came here from Yoma, but this account isn&apos;t connected to the Yoma account you came from. To earn your
+          Yoma reward, log out and sign in with that Yoma account.
         </ChoiceDialog>
       )}
     </>

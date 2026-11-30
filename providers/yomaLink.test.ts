@@ -396,6 +396,9 @@ describe('still the wrong account after the sign-in this hand-off offered: the c
   it('shows "Not the right account" with both buttons, and does not switch', async () => {
     const page = await wrongAfterAutoSignIn();
     expect(page.text()).toContain(NOT_RIGHT);
+    // True both for another person's account and for the right person's account not linked to that Yoma profile.
+    expect(page.text()).toContain("this account isn't connected to the Yoma account you came from");
+    expect(page.text()).not.toContain('different account');
     expect(page.buttons()).toEqual(['Log out and switch account', 'Continue with this account']);
     expect(page.text()).not.toContain(SWITCHING);
     expect(wasAutoSwitched(HAND_OFF)).toBe(false);
