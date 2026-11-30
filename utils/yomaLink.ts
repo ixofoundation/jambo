@@ -215,19 +215,50 @@ export function wasAutoSwitched(handOff: YomaHandOff): boolean {
   return isMarkedForHandOff(AUTO_SWITCH_KEY, handOff);
 }
 
+// The worker signs a hand-off for 24 hours (its HANDOFF_MARKER_TTL_SECONDS),
+// with a base64url HMAC-SHA256 (32 bytes = 43 characters, no padding).
+const HANDOFF_SIGNED_TTL_SECONDS = 24 * 60 * 60;
+const CLOCK_SKEW_SECONDS = 5 * 60;
+const YSIG_FORMAT = /^[A-Za-z0-9_-]{43}$/;
+const YEXP_FORMAT = /^\d{1,12}$/;
+
 /**
- * Whether the sign-in page starts a Yoma sign-in by itself: a hand-off from
- * Yoma is waiting, Yoma sign-in is configured, the page is not showing a
- * sign-in error, and this hand-off has not started one in this tab yet. (A
- * "switch account" return is handled before this and always wins.)
+ * Whether the hand-off is shaped like one the worker signed and has not
+ * expired: a `ysig` of the worker's signature format and a `yexp` in the
+ * future but no further than the worker's 24 hours (plus clock skew). Only
+ * such a hand-off may do anything by itself (sign in, sign an older account
+ * out); an unsigned, expired or malformed one only ever gets the choices a
+ * person makes.
+ *
+ * LIMIT: the signature key is the worker's secret, so this cannot verify the
+ * signature itself. Someone can still craft a link with a well-formed `ysig`
+ * and a near `yexp`; the worst it does is one automatic local sign-out
+ * followed by a Yoma sign-in of the person signed in at Yoma, then the
+ * "Not the right account" choice (once per hand-off, never a loop).
+ */
+export function isSignedHandOff(handOff: YomaHandOff, nowSeconds: number = Math.floor(Date.now() / 1000)): boolean {
+  const { ysig, yexp } = handOff;
+  if (!ysig || !yexp || !YSIG_FORMAT.test(ysig) || !YEXP_FORMAT.test(yexp)) return false;
+  const expires = Number(yexp);
+  return expires > nowSeconds && expires <= nowSeconds + HANDOFF_SIGNED_TTL_SECONDS + CLOCK_SKEW_SECONDS;
+}
+
+/**
+ * Whether the sign-in page starts a Yoma sign-in by itself: a signed,
+ * unexpired hand-off from Yoma is waiting (isSignedHandOff), Yoma sign-in is
+ * configured, the page is not showing a sign-in error, and this hand-off has
+ * not started one in this tab yet. (A "switch account" return is handled
+ * before this and always wins.)
  */
 export function shouldAutoSignIn(options: {
   handOff: YomaHandOff | null;
   yomaSignInAvailable: boolean;
   hasError: boolean;
+  nowSeconds?: number;
 }): boolean {
-  const { handOff, yomaSignInAvailable, hasError } = options;
-  return !!handOff && yomaSignInAvailable && !hasError && !wasAutoSignInStarted(handOff);
+  const { handOff, yomaSignInAvailable, hasError, nowSeconds } = options;
+  if (!handOff || !yomaSignInAvailable || hasError) return false;
+  return isSignedHandOff(handOff, nowSeconds) && !wasAutoSignInStarted(handOff);
 }
 
 /**
@@ -238,12 +269,19 @@ export function shouldAutoSignIn(options: {
  *    account out here only and let the sign-in page sign the Yoma account
  *    in by itself; the Yoma session in this browser is the person who just
  *    clicked.
- *  - 'ask': the session came from this hand-off's own sign-in (or it already
- *    switched once, or Yoma sign-in is not configured), so switching again
- *    would loop. Show the "Not the right account" choice.
+ *  - 'ask': the hand-off is not signed or has expired (isSignedHandOff: a
+ *    crafted link must never end someone's session without their click),
+ *    the session came from this hand-off's own sign-in, it already switched
+ *    once, or Yoma sign-in is not configured. Show the "Not the right
+ *    account" choice.
  */
-export function mismatchAction(handOff: YomaHandOff, yomaSignInAvailable: boolean): 'switch' | 'ask' {
-  if (!yomaSignInAvailable || wasAutoSignInStarted(handOff) || wasAutoSwitched(handOff)) return 'ask';
+export function mismatchAction(
+  handOff: YomaHandOff,
+  yomaSignInAvailable: boolean,
+  nowSeconds?: number,
+): 'switch' | 'ask' {
+  if (!yomaSignInAvailable || !isSignedHandOff(handOff, nowSeconds)) return 'ask';
+  if (wasAutoSignInStarted(handOff) || wasAutoSwitched(handOff)) return 'ask';
   return 'switch';
 }
 

@@ -41,15 +41,18 @@ import {
  *      - match    → "Yoma account connected" toast ("You're now signed in
  *                   with your Yoma account" after an automatic switch),
  *                   marker cleared
- *      - mismatch, on a session older than the click on Yoma (this hand-off
- *                   has not started a sign-in yet) → switch automatically:
+ *      - mismatch, with a signed, unexpired hand-off, on a session older
+ *                   than the click on Yoma (this hand-off has not started a
+ *                   sign-in yet) → switch automatically:
  *                   sign out of Jambo only (the hub and Yoma are left alone,
  *                   the person signed in at Yoma is the right one), keeping
  *                   the deep link and the hand-off; /auth then signs the Yoma
  *                   account in by itself
- *      - mismatch, on the session that hand-off's own sign-in made (or after
- *                   one automatic switch) → modal offering "switch account"
- *                   logout or continue. That is what keeps it from looping.
+ *      - mismatch otherwise (an unsigned, expired or malformed hand-off: a
+ *                   crafted link alone never ends a session; the session that
+ *                   hand-off's own sign-in made; after one automatic switch)
+ *                   → modal offering "switch account" logout or continue.
+ *                   That is also what keeps it from looping.
  *
  * Everything is soft-fail: any error is swallowed and retried next session —
  * this flow must never disturb a youth completing an opportunity.
@@ -121,7 +124,8 @@ export const YomaLinkProvider = ({ children }: HTMLAttributes<HTMLDivElement>) =
             successToast(switched ? "You're now signed in with your Yoma account" : 'Yoma account connected');
             track(AnalyticsEvents.YomaAccountLinked);
           } else if (mismatchAction(handOff, YOMA_SSO_AVAILABLE) === 'switch' && markAutoSwitched(handOff)) {
-            // This session is older than the click on Yoma: the person
+            // A signed, unexpired hand-off on a session older than the
+            // click on Yoma (mismatchAction): the person
             // signed in at Yoma is the one the hand-off is for. Sign out of
             // Jambo here only, keeping the deep link and the hand-off; /auth
             // then signs the Yoma account in by itself. Once per hand-off

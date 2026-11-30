@@ -51,7 +51,8 @@ import { takePendingSignIn } from './pkce';
 import { markAutoSignInStarted, saveHandOff, wasAutoSignInStarted } from '@utils/yomaLink';
 import { saveReturnTo } from '@utils/returnTo';
 
-const HAND_OFF = { yref: 'pu-1', ysig: 'sig', yexp: '1900000000' };
+// Shaped like a hand-off the worker signs: a 43-character base64url ysig, yexp an hour ahead.
+const HAND_OFF = { yref: 'pu-1', ysig: 'Ab9_-'.repeat(8) + 'xyz', yexp: String(Math.floor(Date.now() / 1000) + 3600) };
 const DEEP_LINK = '/entities/did:ixo:entity:abc';
 const AUTO_LINE = 'Signing you in with your Yoma account';
 
@@ -129,6 +130,23 @@ describe('/auth signs in by itself for a hand-off from Yoma', () => {
     expect(page.text()).not.toContain(AUTO_LINE);
   });
 
+  for (const [label, handOff] of [
+    ['unsigned (yref alone)', { yref: 'pu-1', ysig: null, yexp: null }],
+    ['crafted signature', { ...HAND_OFF, ysig: 'forged' }],
+    ['expired', { ...HAND_OFF, yexp: String(Math.floor(Date.now() / 1000) - 1) }],
+    ['expiry beyond what the worker signs', { ...HAND_OFF, yexp: '9999999999' }],
+  ] as const) {
+    it(`a ${label} hand-off: the button, no automatic start`, async () => {
+      saveReturnTo(DEEP_LINK);
+      saveHandOff(handOff);
+      const page = await render(createElement(AuthPage));
+      expect(flags.starts).toHaveLength(0);
+      expect(page.buttons()).toEqual(['Login with Yoma']);
+      // Still a Yoma arrival: the explanation stays.
+      expect(page.text()).toContain('joining from Yoma');
+    });
+  }
+
   it('no Yoma sign-in configured: no automatic start', async () => {
     arriveFromYoma();
     flags.yoma = false;
@@ -192,7 +210,7 @@ describe('/auth signs in by itself for a hand-off from Yoma', () => {
   it('a newer hand-off starts fresh', async () => {
     arriveFromYoma();
     markAutoSignInStarted(HAND_OFF);
-    saveHandOff({ ...HAND_OFF, yexp: '1900000500' });
+    saveHandOff({ ...HAND_OFF, yexp: String(Number(HAND_OFF.yexp) + 60) });
     await render(createElement(AuthPage));
     expect(flags.starts).toHaveLength(1);
   });

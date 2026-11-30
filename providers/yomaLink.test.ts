@@ -99,7 +99,8 @@ import {
   wasAutoSwitched,
 } from '@utils/yomaLink';
 
-const HAND_OFF = { yref: 'pu-1', ysig: 'sig', yexp: '1900000000' };
+// Shaped like a hand-off the worker signs: a 43-character base64url ysig, yexp an hour ahead.
+const HAND_OFF = { yref: 'pu-1', ysig: 'Ab9_-'.repeat(8) + 'xyz', yexp: String(Math.floor(Date.now() / 1000) + 3600) };
 const ENTITY = '/entities/did:ixo:entity:abc';
 const OLD_DID = 'did:ixo:ixo1old';
 const NEW_DID = 'did:ixo:ixo1new';
@@ -172,7 +173,7 @@ afterEach(() => {
 describe('not signed in, arriving from Yoma', () => {
   it('signs in by itself and lands on the opportunity; the hand-off is forwarded with bind', async () => {
     // The worker's redirect: the provider keeps the hand-off and strips it from the address.
-    const redirect = `${ENTITY}?yref=pu-1&ysig=sig&yexp=1900000000`;
+    const redirect = `${ENTITY}?yref=pu-1&ysig=${HAND_OFF.ysig}&yexp=${HAND_OFF.yexp}`;
     await load(redirect, createElement(AuthGuard, null, 'opportunity'));
     expect(peekHandOff()).toEqual(HAND_OFF);
     expect(browser.window.history.replaceState).toHaveBeenCalledWith(null, '', ENTITY);
@@ -251,6 +252,36 @@ describe('signed in as a different account (a session older than the click on Yo
     const page = await load(ENTITY);
     await signIn(OLD_DID, 'yoma');
     expect(page.text()).toContain(SWITCHING);
+  });
+
+  for (const [label, handOff] of [
+    ['an unsigned (yref alone)', { yref: 'pu-1', ysig: null, yexp: null }],
+    ['a crafted-signature', { ...HAND_OFF, ysig: 'forged' }],
+    ['an expired', { ...HAND_OFF, yexp: String(Math.floor(Date.now() / 1000) - 1) }],
+    ['a far-future', { ...HAND_OFF, yexp: '9999999999' }],
+  ] as const) {
+    it(`${label} hand-off never signs anyone out by itself: the choice, session kept`, async () => {
+      saveHandOff(handOff);
+      mocks.status = { email: 'e', yomaId: 'pu-OTHER', contact: 'email' };
+      const page = await load(ENTITY);
+      await signIn(OLD_DID, 'yoma');
+      await finishLogout();
+      expect(page.text()).toContain(NOT_RIGHT);
+      expect(page.text()).not.toContain(SWITCHING);
+      expect(auth.isLoggedIn).toBe(true);
+      expect(browser.window.location.href).toBe('https://jambo.test' + ENTITY);
+      expect(wasAutoSwitched(handOff)).toBe(false);
+    });
+  }
+
+  it('a crafted link through the worker route, signed in: captured, but only the choice', async () => {
+    mocks.status = { email: 'e', yomaId: 'pu-OTHER', contact: 'email' };
+    const page = await load(`${ENTITY}?yref=someone-else`);
+    await signIn(OLD_DID, 'workos');
+    await finishLogout();
+    expect(peekHandOff()).toEqual({ yref: 'someone-else', ysig: null, yexp: null });
+    expect(page.text()).toContain(NOT_RIGHT);
+    expect(auth.isLoggedIn).toBe(true);
   });
 
   it('no Yoma sign-in configured: the choice, as before', async () => {
