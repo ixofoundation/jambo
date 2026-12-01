@@ -122,7 +122,7 @@ node scripts/push-send.mjs keys $env:TEMP\jambo-vapid
 Put the printed key in `.env.local` as `NEXT_PUBLIC_PUSH_VAPID_KEY`, then `yarn build` and `yarn start`, sign in and turn push on in Settings. The homeserver accepts the pusher, but real messages won't arrive until Sygnal knows the app id and key. To test the worker, copy the subscription from the console (see the top of `scripts/push-send.mjs`) and send:
 
 ```powershell
-node scripts/push-send.mjs send $env:TEMP\jambo-vapidapid.json subscription.json
+node scripts/push-send.mjs send $env:TEMP\jambo-vapid\vapid.json subscription.json
 ```
 
 ## Updates
