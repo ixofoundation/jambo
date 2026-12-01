@@ -1,6 +1,6 @@
 # PWA Phase 4: push notifications (work plan)
 
-Status on 26 Nov 2026: built on `feat/pwa-phase-4`; how it works is in `docs/pwa.md`. Not yet tested on real phones or against Sygnal (no app entry for JAMBO yet). Builds on Phases 1–3.
+Status on 1 Dec 2026: built on `feat/pwa-phase-4`, mute rule replaced by a silent notice in the worker, worker renews the pusher itself; how it works is in `docs/pwa.md`. Not yet tested on real phones or against Sygnal (no app entry for JAMBO yet). Builds on Phases 1–3.
 
 ## What we're building
 
@@ -23,15 +23,15 @@ No new server, database or notification service. It's the same setup as Portal L
 Write this into `docs/pwa.md` when it's built.
 
 - **Claim approved, payment received:** these happen on the chain, not in Matrix, so a Matrix pusher never sees them. Pushing them would need our own sender (watch the chain, store subscriptions, send). That's a separate project.
-- **The shared support room:** every youth in an entity is in one public support room (`#<entity did>-sup:<homeserver>`). Without a mute, a youth would get pushes for `@room` messages, or for other people's messages that happen to contain their display name. So JAMBO mutes that room (see "Mute rule" below).
-- **Replies to a youth's own support threads:** these are posted in the shared support room, so the mute silences them too. They still show in the in-app unread count (`hooks/useSupportUnread.ts`). This is a known gap. Covering it needs our own push gateway.
+- **The shared support room:** every youth in an entity is in one public support room (`#<entity did>-sup:<homeserver>`). It pushes for `@room` messages, or for other people's messages that happen to contain the youth's display name. JAMBO doesn't change push rules (see "Mute rule" below); the worker shows these as one silent "New message on ixo" notice.
+- **Replies to a youth's own support threads:** these are posted in the shared support room, so they only get that silent notice. They still show in the in-app unread count (`hooks/useSupportUnread.ts`). This is a known gap. Covering it needs our own push gateway.
 - **Everything else on the ixo account:** push rules belong to the whole Matrix account, not to one app. JAMBO can't ask for "only support DMs" while Portal Lite gets everything. See "Shared accounts" below.
 
 ## Shared accounts (team leads, org heads, our team)
 
 The same ixo account is used in JAMBO, Portal, Portal Lite and ixo Mobile. Every app with a pusher gets the same notifications.
 
-- **Normal youth:** they only use JAMBO. With the mute, they get support DMs, support DM invites, and the odd invite to another ixo room.
+- **Normal youth:** they only use JAMBO. They get support DMs and support DM invites, and the silent notice for the support room's `@room` messages and the odd invite to another ixo room.
 - **Team leads, org heads, our team:** if they turn push on in JAMBO **and** another ixo app, both get every message, including chats JAMBO can't open. We accept that. Like Portal Lite, JAMBO shows them the list of where their push already goes, so they can choose.
 - We'd only build our own push gateway (one that drops anything that isn't a support DM) if those duplicates bother people in practice.
 
@@ -47,7 +47,7 @@ The same ixo account is used in JAMBO, Portal, Portal Lite and ixo Mobile. Every
   - Anything else (shared accounts only): "New message on ixo". Don't invent detail.
   - `tag` = room id, so a burst of messages in one DM replaces one notification instead of stacking.
 - `notificationclick` handler. Focus an open JAMBO window if there is one, otherwise open one. Go to the DM screen (`screens/supportDm.tsx`) for that room. For other rooms, open the support list.
-- `pushsubscriptionchange` handler. Re-subscribe and update the pusher. Portal Lite's worker does this with a token it keeps. Check how theirs gets the token before copying it, because JAMBO's worker doesn't hold a Matrix token today.
+- `pushsubscriptionchange` handler. Re-subscribe and update the pusher. Portal Lite's worker does this with a token it keeps. JAMBO's worker reads the homeserver, token and pusher settings the page saves in IndexedDB while push is on; if that fails, the page puts the pusher back on the next app open.
 - Bump nothing by hand: `scripts/build-sw.js` already stamps the version.
 
 ### 2. Push client (`lib/pwa/push.ts`, new)
@@ -66,14 +66,16 @@ Model it on Portal Lite's `push.ts`.
      - `pushkey`: the subscription's `p256dh`
      - `data`: `{ url: <gateway>, endpoint, auth, events_only: true, default_payload: {...} }`
      - `append: false`
-  4. Add the mute rule(s).
+  4. Save the pusher settings and token for the worker (see "Mute rule" below for why there's no rule).
   5. Remember "push is on for this user" in `localStorage`.
-- `turnPushOff()`: remove the pusher (`kind: null`), remove the mute rule(s), unsubscribe.
+- `turnPushOff()`: remove the pusher (`kind: null`), clear what the worker kept, unsubscribe.
 - `keepPush()`: on each app open while signed in, if push is meant to be on, put the pusher back if it's missing (someone may have removed it from another app's list). Same as Portal Lite.
 - `listPushers()` and `removePusher()`: the account's pushers, from `getPushers()`.
 - Config from env: `NEXT_PUBLIC_PUSH_GATEWAY_URL`, `NEXT_PUBLIC_PUSH_VAPID_KEY`. Add both to `.env.example`. With no VAPID key set, push is hidden, not broken.
 
-### 3. Mute rule
+### 3. Mute rule (dropped 1 Dec 2026)
+
+The first build added the rule below. It was taken out: push rules are shared by every ixo app on the account, so it also silenced the support room in Portal Lite and ixo Mobile. The worker now shows the support room as one silent notice instead (`docs/pwa.md`, "No push rules"). Kept for the record:
 
 One override rule per shared support room the youth is in:
 
@@ -99,7 +101,7 @@ Same pattern as Portal Lite (commit `39d0beb`): push is something the youth choo
 
 ### 5. Logout
 
-In the logout path that already clears the outbox (`providers/auth.tsx`): remove this phone's pusher, remove the mute rule(s), unsubscribe, and clear the "asked" and "on" flags. Do it before the Matrix session is dropped. If it fails (offline), still log out. The pusher then points at a subscription nobody reads, and the homeserver drops it once Sygnal reports it as gone.
+In the logout path that already clears the outbox (`providers/auth.tsx`): remove this phone's pusher, clear what the worker kept, unsubscribe, and clear the "asked" and "on" flags. Do it before the Matrix session is dropped. If it fails (offline), still log out. The pusher then points at a subscription nobody reads, and the homeserver drops it once Sygnal reports it as gone.
 
 ### 6. Unread badge
 
@@ -115,7 +117,7 @@ When the app is open, clear notifications for a DM once it's been read, and set 
 
 ### 9. Tests
 
-- Unit: payload → notification text (DM, encrypted DM, invite, other room), `pushState()`, mute rule body, skip-for-admins, should-ask logic.
+- Unit: payload → notification text (DM, encrypted DM, invite, other room), `pushState()`, the silent notice for the support room, worker pusher renewal, should-ask logic.
 - Service worker: push and click handlers with a fake `self.registration`.
 - By hand: Android Chrome (installed and not installed), iPhone installed from the Home Screen, Desktop Chrome. Push with the app closed, tap it, check it opens the right DM. Turn off, log out, check no push arrives.
 - Check that a team lead account with Portal Lite push on sees both pushers in the list.

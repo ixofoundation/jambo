@@ -34,8 +34,8 @@ import Pushers from './Pushers';
 import styles from './Pwa.module.scss';
 
 /**
- * Signed in: keeps this phone's pusher registered, keeps the support room
- * muted and the worker's DM list fresh, routes notification taps, and clears
+ * Signed in: keeps this phone's pusher registered, keeps the worker's
+ * support room and DM list fresh, routes notification taps, and clears
  * the app badge when the app is looked at. See docs/pwa.md (Phase 4).
  */
 export function PushKeeper() {
@@ -112,7 +112,7 @@ function SupportSync({ tick }: { tick: number }) {
       const domain = mx?.getDomain();
       if (!live || !mx || !session || !domain) return;
       const { roomId } = await resolveSupportRoom(mx, buildSupportRoomAlias(entityDid, domain));
-      // Not joined yet, or the room hides its state: mute anyway, the DM list fills in later.
+      // Not joined yet, or the room hides its state: save the room anyway, the DM list fills in later.
       const admins = await fetchSupportAdminUserIds(mx, roomId).catch(() => new Set<string>());
       const dms = findJoinedDmsWithAdmins(mx, admins);
       if (!live) return;

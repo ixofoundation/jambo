@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { PUSH_APP_ID, PUSH_APP_NAME, deviceName, keyBytes, pusherRequest } from './push';
+import { PUSH_APP_ID, PUSH_APP_NAME, deviceName, keyBytes, pusherRequest, pusherSettings } from './push';
 
 describe('pusherRequest', () => {
   it('is in the shape Sygnal WebPush expects', () => {
@@ -22,6 +22,18 @@ describe('pusherRequest', () => {
         endpoint: 'https://fcm.googleapis.com/fcm/send/abc',
         auth: 'AUTH',
       },
+    });
+  });
+
+  it('is the saved settings plus the subscription, which is what the worker rebuilds', () => {
+    const settings = pusherSettings('Chrome on Android');
+    expect(settings).not.toHaveProperty('pushkey');
+    expect(settings.data).toEqual({ url: 'https://sygnal.ixo.world/_matrix/push/v1/notify', events_only: true });
+    const request = pusherRequest({ endpoint: 'https://e', keys: { p256dh: 'P', auth: 'A' } }, 'Chrome on Android');
+    expect(request).toEqual({
+      ...settings,
+      pushkey: 'P',
+      data: { ...settings.data, endpoint: 'https://e', auth: 'A' },
     });
   });
 

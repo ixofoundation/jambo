@@ -1,7 +1,15 @@
 import { createRequire } from 'node:module';
 import { describe, expect, it } from 'vitest';
 
-type Notice = { title: string; body: string; tag: string; href: string; support: boolean; badge?: number };
+type Notice = {
+  title: string;
+  body: string;
+  tag: string;
+  href: string;
+  support: boolean;
+  silent: boolean;
+  badge?: number;
+};
 
 // The worker's own file (plain script; the tests load it through its module.exports line).
 const require = createRequire(import.meta.url);
@@ -32,6 +40,7 @@ describe('pushNoticeOf', () => {
       href: '/profile/support?dm=!dm%3Ax',
       support: true,
       badge: 2,
+      silent: false,
     });
   });
 
@@ -76,7 +85,7 @@ describe('pushNoticeOf', () => {
       { room_id: '!team:x', sender: '@lead:x', type: 'm.room.member', content: { membership: 'invite' } },
       known,
     );
-    expect(notice).toMatchObject({ title: 'New message on ixo', href: '/', support: false });
+    expect(notice).toMatchObject({ title: 'New message on ixo', href: '/', support: false, silent: true });
   });
 
   it('gives a plain notice, with no message text, for chats JAMBO cannot open', () => {
@@ -88,8 +97,25 @@ describe('pushNoticeOf', () => {
     expect(notice.body).not.toContain('Budget');
   });
 
+  it('gives every chat JAMBO cannot open the same silent tag, so they replace each other', () => {
+    const a = pushNoticeOf({ room_id: '!team:x', sender: '@lead:x', type: 'm.room.message' }, known);
+    const b = pushNoticeOf({ room_id: '!other:x', sender: '@lead:x', type: 'm.room.message' }, known);
+    expect(a.tag).toBe('jambo-other');
+    expect(b.tag).toBe('jambo-other');
+    expect(a.silent).toBe(true);
+  });
+
+  it('treats the shared support room as another chat, even an @room from a support admin', () => {
+    const notice = pushNoticeOf(
+      { room_id: '!support:x', sender: '@agent:x', type: 'm.room.message', content: { body: '@room office closed' } },
+      known,
+    );
+    expect(notice).toMatchObject({ title: 'New message on ixo', tag: 'jambo-other', silent: true, support: false });
+    expect(notice.body).not.toContain('office');
+  });
+
   it('copes with no snapshot and an empty payload', () => {
-    expect(pushNoticeOf({}, null)).toMatchObject({ title: 'New message on ixo', tag: 'jambo' });
+    expect(pushNoticeOf({}, null)).toMatchObject({ title: 'New message on ixo', tag: 'jambo-other' });
   });
 
   it('shortens long messages to 140 characters', () => {

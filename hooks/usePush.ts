@@ -59,7 +59,7 @@ export function usePush() {
         setState(next);
         if (next === 'on') {
           track(AnalyticsEvents.PushEnabled, { source });
-          // Mute the shared support room and give the worker the DM list.
+          // Give the worker the support room and the DM list.
           supportRoomsChanged();
         } else if (next === 'blocked') {
           track(AnalyticsEvents.PushBlocked, { source });

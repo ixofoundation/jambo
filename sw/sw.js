@@ -222,7 +222,10 @@ const PUSH_STORE = 'kv';
 const SUPPORT_KEY = 'support';
 const PUSH_ICON = '/icons/icon-192.png';
 
-function readSupportSnapshot() {
+const PUSHER_KEY = 'pusher';
+
+/** One value from the push store the page writes (lib/pwa/push/snapshot.ts). Null if missing or unreadable. */
+function readPushStore(key) {
   return new Promise((resolve) => {
     const open = indexedDB.open(PUSH_DB, 1);
     open.onupgradeneeded = () => open.result.createObjectStore(PUSH_STORE);
@@ -230,7 +233,7 @@ function readSupportSnapshot() {
     open.onsuccess = () => {
       const db = open.result;
       try {
-        const read = db.transaction(PUSH_STORE, 'readonly').objectStore(PUSH_STORE).get(SUPPORT_KEY);
+        const read = db.transaction(PUSH_STORE, 'readonly').objectStore(PUSH_STORE).get(key);
         read.onsuccess = () => {
           db.close();
           resolve(read.result ?? null);
@@ -246,6 +249,8 @@ function readSupportSnapshot() {
     };
   });
 }
+
+const readSupportSnapshot = () => readPushStore(SUPPORT_KEY);
 
 async function showPush(event) {
   let message = {};
@@ -266,7 +271,10 @@ async function showPush(event) {
   await self.registration.showNotification(notice.title, {
     body: notice.body,
     tag: notice.tag,
-    renotify: true,
+    // A support DM buzzes even when it replaces the last one; the shared
+    // "New message on ixo" notice never does.
+    renotify: !notice.silent,
+    silent: !!notice.silent,
     icon: PUSH_ICON,
     badge: PUSH_ICON,
     data: { href: notice.href, support: notice.support },
@@ -297,13 +305,56 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil(openFromPush(event.notification.data?.href));
 });
 
-// The browser replaced the subscription. The worker holds no Matrix token, so
-// it only tells open pages; the page registers the new one with the
-// homeserver (lib/pwa/push/push.ts keepPush), now or on the next app open.
+/** Sygnal's WebPush shape, the same as pusherRequest in lib/pwa/push/push.ts. */
+function pusherOf(subscription, settings) {
+  const keys = subscription.keys || {};
+  return {
+    ...settings,
+    pushkey: keys.p256dh || '',
+    data: { ...settings.data, endpoint: subscription.endpoint || '', auth: keys.auth || '' },
+  };
+}
+
+/**
+ * The browser replaced the subscription, often while yoma is closed. Register
+ * the new one with the homeserver here, with what the page saved while push
+ * was on (lib/pwa/push/snapshot.ts), and take the old pusher off. Without
+ * this, support messages stop until yoma is next opened. Open pages are told
+ * too: if this fails (token expired), the page fixes it (keepPush).
+ */
+async function renewPusher(oldSubscription, newSubscription) {
+  try {
+    const saved = await readPushStore(PUSHER_KEY);
+    if (!saved || !saved.baseUrl || !saved.accessToken || !saved.pusher) return;
+    const key = oldSubscription?.options?.applicationServerKey;
+    const fresh =
+      newSubscription ||
+      (key
+        ? await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key })
+        : null);
+    if (!fresh) return;
+    const set = (body) =>
+      fetch(`${saved.baseUrl.replace(/\/+$/, '')}/_matrix/client/v3/pushers/set`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${saved.accessToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }).then((response) => {
+        if (!response.ok) throw new Error(`pushers/set ${response.status}`);
+      });
+    await set(pusherOf(fresh.toJSON(), saved.pusher));
+    const oldKey = oldSubscription?.toJSON?.().keys?.p256dh;
+    if (oldKey) await set({ app_id: saved.pusher.app_id, pushkey: oldKey, kind: null }).catch(() => undefined);
+  } catch (err) {
+    console.info('[sw] push renewal failed, the page will retry', err?.message);
+  }
+}
+
 self.addEventListener('pushsubscriptionchange', (event) => {
   event.waitUntil(
-    self.clients
-      .matchAll({ type: 'window' })
-      .then((windows) => windows.forEach((client) => client.postMessage({ type: 'PUSH_SUBSCRIPTION_CHANGED' }))),
+    renewPusher(event.oldSubscription, event.newSubscription).then(() =>
+      self.clients
+        .matchAll({ type: 'window' })
+        .then((windows) => windows.forEach((client) => client.postMessage({ type: 'PUSH_SUBSCRIPTION_CHANGED' }))),
+    ),
   );
 });

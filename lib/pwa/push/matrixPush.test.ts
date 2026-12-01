@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { addMuteRule, muteRuleBody, muteRuleId, removeMuteRules, removePusher } from './matrixPush';
+import { listPushers, removePusher } from './matrixPush';
 
 const session = { baseUrl: 'https://mx.example.org', accessToken: 'tok', userId: '@youth:example.org' };
 
@@ -25,38 +25,26 @@ function fakeFetch(responses: Record<string, unknown>) {
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe('mute rule', () => {
-  it('is an override rule matching the room id, with no actions', () => {
-    expect(muteRuleId('!abc:x')).toBe('jambo.mute.!abc:x');
-    expect(muteRuleBody('!abc:x')).toEqual({
-      conditions: [{ kind: 'event_match', key: 'room_id', pattern: '!abc:x' }],
-      actions: [],
-    });
-  });
-
-  it('is PUT under global/override with the access token', async () => {
-    const calls = fakeFetch({});
-    await addMuteRule(session, '!abc:x');
-    expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({
-      method: 'PUT',
-      url: 'https://mx.example.org/_matrix/client/v3/pushrules/global/override/jambo.mute.!abc%3Ax',
-      auth: 'Bearer tok',
-      body: muteRuleBody('!abc:x'),
-    });
-  });
-
-  it('removal deletes only JAMBO mute rules', async () => {
+describe('listPushers', () => {
+  it('lists only http pushers, with the access token', async () => {
     const calls = fakeFetch({
-      'GET /_matrix/client/v3/pushrules/': {
-        global: {
-          override: [{ rule_id: '.m.rule.master' }, { rule_id: 'jambo.mute.!a:x' }, { rule_id: 'someone.else' }],
-        },
+      'GET /_matrix/client/v3/pushers': {
+        pushers: [
+          { app_id: 'earth.ixo.jambo.web', pushkey: 'a', kind: 'http' },
+          { app_id: 'mail', pushkey: 'b', kind: 'email' },
+        ],
       },
     });
-    await removeMuteRules(session);
-    const deletes = calls.filter((c) => c.method === 'DELETE').map((c) => decodeURIComponent(c.url));
-    expect(deletes).toEqual(['https://mx.example.org/_matrix/client/v3/pushrules/global/override/jambo.mute.!a:x']);
+    const pushers = await listPushers(session);
+    expect(pushers.map((p) => p.pushkey)).toEqual(['a']);
+    expect(calls[0]).toMatchObject({ method: 'GET', auth: 'Bearer tok' });
+  });
+
+  it('never touches push rules: those are shared with every ixo app', async () => {
+    const calls = fakeFetch({});
+    await listPushers(session);
+    await removePusher(session, { app_id: 'earth.ixo.jambo.web', pushkey: 'k' });
+    expect(calls.some((c) => c.url.includes('/pushrules'))).toBe(false);
   });
 });
 

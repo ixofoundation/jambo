@@ -6,20 +6,19 @@
  * checks the account's push rules and sends what passes to Sygnal, which
  * forwards it to the browser's push service and on to sw/sw.js.
  *
- * Push rules belong to the whole ixo account, not to JAMBO, so JAMBO adds one
- * override rule per shared support room to keep that room quiet (see
- * matrixPush.ts). Support DMs are then most of what's left.
+ * Push rules belong to the whole ixo account, shared with every ixo app, so
+ * JAMBO leaves them alone. The worker sorts what arrives instead: support DMs
+ * get a real notification, everything else one silent notice
+ * (sw/pushNotice.js).
  */
 
 import { secret } from '@utils/secrets';
-import { clearSupportSnapshot, saveSupportSnapshot } from './snapshot';
+import { type PusherSettings, clearPushStore, savePusher, saveSupportSnapshot } from './snapshot';
 import {
   type AccountPusher,
   type MatrixSession,
   type PusherRequest,
-  addMuteRule,
   listPushers,
-  removeMuteRules,
   removePusher,
   setPusher,
 } from './matrixPush';
@@ -174,12 +173,12 @@ export function deviceName(ua: string = navigator.userAgent): string {
 }
 
 /** Sygnal's WebPush shape: the p256dh key is the pushkey; the endpoint and auth secret go in data. */
-export function pusherRequest(subscription: PushSubscriptionJSON, device: string = deviceName()): PusherRequest {
+/** Everything in the pusher but this browser's subscription. sw/sw.js (pusherOf) adds the subscription the same way. */
+export function pusherSettings(device: string = deviceName()): PusherSettings {
   return {
     app_id: PUSH_APP_ID,
     app_display_name: PUSH_APP_NAME,
     device_display_name: device,
-    pushkey: subscription.keys?.p256dh ?? '',
     kind: 'http',
     lang: 'en',
     append: false,
@@ -188,11 +187,24 @@ export function pusherRequest(subscription: PushSubscriptionJSON, device: string
       // Only pushes for real events: no "unread count changed" pushes, which
       // would each have to show a notification.
       events_only: true,
-      endpoint: subscription.endpoint ?? '',
-      auth: subscription.keys?.auth ?? '',
     },
   };
 }
+
+export function pusherRequest(subscription: PushSubscriptionJSON, device: string = deviceName()): PusherRequest {
+  const settings = pusherSettings(device);
+  return {
+    ...settings,
+    pushkey: subscription.keys?.p256dh ?? '',
+    data: { ...settings.data, endpoint: subscription.endpoint ?? '', auth: subscription.keys?.auth ?? '' },
+  };
+}
+
+/** Lets the worker re-register a replaced subscription while yoma is closed. Kept fresh on each app open. */
+const saveForWorker = (session: MatrixSession) =>
+  savePusher({ baseUrl: session.baseUrl, accessToken: session.accessToken, pusher: pusherSettings() }).catch((err) =>
+    console.warn('[push] could not save pusher for the worker', err),
+  );
 
 const isOwn = (pusher: AccountPusher, key: string | undefined) =>
   !!key && pusher.app_id === PUSH_APP_ID && pusher.pushkey === key;
@@ -234,25 +246,18 @@ export async function turnPushOn(session: MatrixSession): Promise<PushState> {
     throw err;
   }
   setWantsPush(session.userId, true);
+  await saveForWorker(session);
   return 'on';
 }
 
-/**
- * Takes this phone's pusher off the account and unsubscribes. The mute rules
- * are account-wide, so they're only removed when no other JAMBO phone of
- * this account still has push on.
- */
+/** Takes this phone's pusher off the account, unsubscribes, and clears what the worker kept. */
 export async function turnPushOff(session: MatrixSession | null): Promise<void> {
   if (session) setWantsPush(session.userId, false);
-  await clearSupportSnapshot().catch(() => undefined);
+  await clearPushStore().catch(() => undefined);
   if (!pushSupported()) return;
   const subscription = await subscriptionOf(false).catch(() => null);
   const key = subscription ? p256dhOf(subscription) : undefined;
-  if (session) {
-    if (key) await removePusher(session, { app_id: PUSH_APP_ID, pushkey: key });
-    const others = await listPushers(session);
-    if (!others.some((p) => p.app_id === PUSH_APP_ID)) await removeMuteRules(session);
-  }
+  if (session && key) await removePusher(session, { app_id: PUSH_APP_ID, pushkey: key });
   await subscription?.unsubscribe().catch(() => undefined);
 }
 
@@ -268,6 +273,7 @@ export async function keepPush(session: MatrixSession): Promise<boolean> {
   const key = p256dhOf(subscription);
   const pushers = await listPushers(session);
   if (!pushers.some((p) => isOwn(p, key))) await setPusher(session, pusherRequest(subscription.toJSON()));
+  await saveForWorker(session);
   return true;
 }
 
@@ -277,15 +283,10 @@ export type SupportRooms = {
   dmRoomIds: string[];
 };
 
-/**
- * While push is on: mute the shared support room (not for support admins,
- * who need its pushes) and give the worker the list of support DMs.
- */
+/** While push is on: give the worker the support room, the admins and the support DMs. */
 export async function applySupportRooms(session: MatrixSession, rooms: SupportRooms): Promise<void> {
-  // Push was turned off meanwhile: adding the mute back would silence the
-  // room in every ixo app for nothing.
+  // Push was turned off meanwhile: the worker should keep nothing.
   if (!wantsPush(session.userId)) return;
-  if (!rooms.adminIds.includes(session.userId)) await addMuteRule(session, rooms.supportRoomId);
   await saveSupportSnapshot({
     supportRoomIds: [rooms.supportRoomId],
     adminIds: rooms.adminIds,
