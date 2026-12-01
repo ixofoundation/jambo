@@ -47,6 +47,11 @@ export interface LogoutOptions {
    * the provider session too.
    */
   keepProviderSession?: boolean;
+  /**
+   * Leave claims saved on this phone to send later (lib/pwa/outbox). For a
+   * logout the user signs straight back in from; a normal logout deletes them.
+   */
+  keepQueuedClaims?: boolean;
 }
 
 /**

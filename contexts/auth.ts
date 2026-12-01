@@ -40,6 +40,8 @@ export interface AuthContextType {
    * `keepProviderSession` (with `preserveReturnTo`) = the automatic switch to
    * the Yoma account of a hand-off: sign out of Jambo only, leave the hub and
    * Yoma alone, end on /auth (which signs that Yoma account in by itself).
+   * `keepQueuedClaims`: leave claims saved on this phone to send later (lib/pwa/outbox).
+   * For a logout the user signs straight back in from; a normal logout deletes them.
    */
   logout: (options?: LogoutOptions) => Promise<void>;
 }
