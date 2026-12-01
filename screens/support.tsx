@@ -8,6 +8,7 @@ import { useSupportInit } from '@hooks/useSupportInit';
 import { useSupportProfilePrefetch } from '@hooks/useSupportProfilePrefetch';
 import { useSupportUnread } from '@hooks/useSupportUnread';
 import { SupportDmRoom, SupportLastSeen, SupportThreadEntry } from 'lib/matrix/support';
+import { requestPushAsk, supportRoomsChanged } from 'lib/pwa/push/events';
 
 import AdminBadge from '@components/Support/parts/AdminBadge';
 import SupportDmInviteModal from '@components/Support/SupportDmInviteModal';
@@ -171,6 +172,10 @@ function ReadySupportScreen({
       }
       setReviewingInvite(null);
       openDm(roomId);
+      // Push (docs/pwa.md): the worker learns about the new DM, and this is
+      // the moment a youth most wants to hear back, so offer push here.
+      supportRoomsChanged();
+      requestPushAsk('dm_invite');
     },
     [dmInvites, openDm],
   );

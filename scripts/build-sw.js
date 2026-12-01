@@ -23,6 +23,8 @@ const sha = process.env.VERCEL_GIT_COMMIT_SHA;
 const version = sha ? sha.slice(0, 12) : `local-${Date.now()}`;
 const source = fs.readFileSync(path.join(root, 'sw', 'sw.js'), 'utf8');
 if (!source.includes('__SW_VERSION__')) throw new Error('[build-sw] sw/sw.js has no __SW_VERSION__ placeholder');
+// The push wording lives in its own file so the tests can load it (Phase 4).
+const pushNotice = fs.readFileSync(path.join(root, 'sw', 'pushNotice.js'), 'utf8');
 
-fs.writeFileSync(dest, source.replace(/__SW_VERSION__/g, version));
+fs.writeFileSync(dest, `${pushNotice}\n${source.replace(/__SW_VERSION__/g, version)}`);
 console.log(`[build-sw] wrote public/sw.js, version ${version}`);

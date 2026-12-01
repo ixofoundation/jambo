@@ -17,6 +17,7 @@ import {
 import { applyUpdate, isUpdateWaiting, startServiceWorker, subscribeUpdate } from 'lib/pwa/serviceWorker';
 import { warmUpRoutes } from 'lib/pwa/warmUp';
 import { OutboxRunner } from './Outbox';
+import { PushAsk, PushKeeper } from './Push';
 import styles from './Pwa.module.scss';
 
 // Pages where nothing may pop up or reload: the sign-in steps, and the claim form.
@@ -27,7 +28,7 @@ function useQuietRoute(): boolean {
   return QUIET_ROUTES.some((r) => pathname === r || pathname.startsWith(`${r}/`));
 }
 
-/** Mounted once in _app: starts the service worker and shows the update toast and install sheet. See docs/pwa.md. */
+/** Mounted once in _app: starts the service worker and shows the update toast, install sheet and push offer. See docs/pwa.md. */
 export default function Pwa() {
   const router = useRouter();
   const { isLoggedIn } = useAuth();
@@ -45,6 +46,8 @@ export default function Pwa() {
       <UpdateToast />
       <InstallSheet />
       <OutboxRunner />
+      <PushKeeper />
+      <PushAsk />
     </>
   );
 }
