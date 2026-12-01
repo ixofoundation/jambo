@@ -18,7 +18,9 @@ import { clearAll as clearOutbox } from 'lib/pwa/outbox/db';
 import { AnalyticsEvents } from 'lib/analytics/events';
 import { consumeFreshLogin, markFreshLogin } from 'lib/analytics/session';
 import { signAndBroadcastWithSessionKey } from 'lib/authHub/signAndBroadcast';
-import type { AuthHubSessionData } from 'lib/authHub/redirect';
+import { logoutViaAuthHub, YOMA_SSO_AVAILABLE, type AuthHubSessionData } from 'lib/authHub/redirect';
+import { logoutEnd, normalizeAuthProvider, type LogoutOptions } from 'lib/authHub/provider';
+import { markSwitchAccount } from 'lib/authHub/signInFlow';
 import { store, persistor } from '@store/index';
 import { setAccount, clearAccount } from '@store/slices/accountSlice';
 import { clearEntities } from '@store/slices/entitiesSlice';
@@ -79,13 +81,14 @@ export const AuthProvider = ({ children }: HTMLAttributes<HTMLDivElement>) => {
   const [did, setDid] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState<string | null>(null);
   const [email, setEmail] = useState<string | null>(null);
+  const [authProvider, setAuthProvider] = useState<string | null>(null);
   const [sessionAuthenticatorId, setSessionAuthenticatorId] = useState<string | null>(null);
   const [matrixUserId, setMatrixUserId] = useState<string | null>(null);
   const [matrixRoomId, setMatrixRoomId] = useState<string | null>(null);
 
   // Refs for stable callback access
-  const stateRef = useRef({ address, sessionAuthenticatorId });
-  stateRef.current = { address, sessionAuthenticatorId };
+  const stateRef = useRef({ address, sessionAuthenticatorId, authProvider });
+  stateRef.current = { address, sessionAuthenticatorId, authProvider };
 
   function persistAuthState(data: AuthHubSessionData) {
     secureSave(authConstants.secretKey.ADDRESS, data.address);
@@ -136,6 +139,7 @@ export const AuthProvider = ({ children }: HTMLAttributes<HTMLDivElement>) => {
     setDid(null);
     setDisplayName(null);
     setEmail(null);
+    setAuthProvider(null);
     setSessionAuthenticatorId(null);
     setMatrixUserId(null);
     setMatrixRoomId(null);
@@ -194,6 +198,8 @@ export const AuthProvider = ({ children }: HTMLAttributes<HTMLDivElement>) => {
       // Optional — sessions created before the auth hub returned an email
       // simply have none until the next login.
       setEmail(persistedAccount.email ?? null);
+      // Same for the sign-in provider: unknown until the next login.
+      setAuthProvider(normalizeAuthProvider(persistedAccount.authProvider));
       setSessionAuthenticatorId(persistedAccount.sessionAuthenticatorId ?? null);
       setMatrixUserId(persistedAccount.matrixUserId ?? null);
       setMatrixRoomId(persistedAccount.matrixRoomId ?? null);
@@ -233,10 +239,12 @@ export const AuthProvider = ({ children }: HTMLAttributes<HTMLDivElement>) => {
   }, []);
 
   const loginWithAuthHub = useCallback((data: AuthHubSessionData) => {
+    const provider = normalizeAuthProvider(data.authProvider);
     setAddress(data.address);
     setDid(data.did);
     setDisplayName(data.displayName);
     setEmail(data.email ?? null);
+    setAuthProvider(provider);
     setSessionAuthenticatorId(data.sessionAuthenticatorId);
     setMatrixUserId(data.matrixUserId);
     setMatrixRoomId(data.matrixRoomId);
@@ -250,6 +258,7 @@ export const AuthProvider = ({ children }: HTMLAttributes<HTMLDivElement>) => {
         sessionAuthenticatorId: data.sessionAuthenticatorId,
         displayName: data.displayName,
         email: data.email ?? null,
+        authProvider: provider,
         matrixUserId: data.matrixUserId,
         matrixRoomId: data.matrixRoomId,
       }),
@@ -335,10 +344,13 @@ export const AuthProvider = ({ children }: HTMLAttributes<HTMLDivElement>) => {
     }
   }, []);
 
-  const logout = useCallback(async (options?: { preserveReturnTo?: boolean; keepQueuedClaims?: boolean }) => {
+  const logout = useCallback(async (options?: LogoutOptions) => {
     const preserveReturnTo = options?.preserveReturnTo ?? false;
+    // Read before clearAllState() forgets it: it decides where logout ends.
+    const provider = stateRef.current.authProvider;
     if (preserveReturnTo) {
-      // "Switch account" logout (Yoma wrong-account prompt): the next sign-in
+      // "Switch account" logout (Yoma wrong-account prompt, or the automatic
+      // switch to the Yoma account of a hand-off): the next sign-in
       // SHOULD land back on this page, so save it explicitly and leave the
       // yref hand-off marker in place for the re-comparison. Only the
       // previous account's link cache is wiped.
@@ -397,7 +409,25 @@ export const AuthProvider = ({ children }: HTMLAttributes<HTMLDivElement>) => {
     // variant deliberately keeps its explicitly saved return path.
     if (!preserveReturnTo) clearReturnTo();
 
-    window.location.href = '/auth';
+    const end = logoutEnd(provider, options, YOMA_SSO_AVAILABLE);
+    if (end.kind === 'hub' && provider) {
+      // A Yoma account: sign out at the hub AND at Yoma, or the next "Login
+      // with Yoma" silently hands back the same Yoma person. The hub returns
+      // to /auth/callback, which bounces to /auth. For a switch, /auth then
+      // starts a fresh Yoma sign-in (prompt=login); the deep link, the yref
+      // hand-off marker and the campaign stay in this tab's sessionStorage.
+      if (end.markSwitch) markSwitchAccount(provider);
+      logoutViaAuthHub(provider);
+      return;
+    }
+    // WorkOS (IXO team) accounts and sessions from before the hub said which
+    // provider (at most 24 hours old): local sign-out, as before. An IXO
+    // account goes back to its own sign-in page, unless it is switching to
+    // the Yoma account a hand-off was for. The automatic switch to a
+    // hand-off's Yoma account (keepProviderSession) also ends here, for any
+    // provider: the hub and Yoma are left alone, the person signed in at Yoma
+    // is the right one, and /auth signs them in by itself.
+    window.location.href = end.kind === 'page' ? end.path : '/auth';
   }, []);
 
   const value = {
@@ -407,6 +437,7 @@ export const AuthProvider = ({ children }: HTMLAttributes<HTMLDivElement>) => {
     did,
     displayName,
     email,
+    authProvider,
     sessionAuthenticatorId,
     matrixUserId,
     matrixRoomId,

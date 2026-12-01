@@ -1,10 +1,11 @@
 import { createContext } from 'react';
 import { DeliverTxResponse } from '@cosmjs/stargate';
 import type { AuthHubSessionData } from 'lib/authHub/redirect';
+import type { LogoutOptions } from 'lib/authHub/provider';
 
 export interface OnSignOptions {
   memo?: string;
-  /** Gas limit for the transaction, when the default does not fit the message. */
+  /** Gas limit used only if simulating the transaction fails (the limit is normally simulated). */
   gas?: number;
   onSigned?: (txHash: string) => void | Promise<void>;
 }
@@ -17,6 +18,12 @@ export interface AuthContextType {
   displayName: string | null;
   /** Auth-hub email (display only); null for sessions from before the hub returned it. */
   email: string | null;
+  /**
+   * How the account signs in: 'workos' (IXO sign-in) or a direct provider id
+   * ('yoma'); null for sessions from before the hub returned it. Decides the
+   * logout and the PIN reset (lib/authHub/provider).
+   */
+  authProvider: string | null;
   sessionAuthenticatorId: string | null;
   matrixUserId: string | null;
   matrixRoomId: string | null;
@@ -26,12 +33,17 @@ export interface AuthContextType {
    *  the tx hash after signing and BEFORE broadcast (lib/authHub/signAndBroadcast). Failures
    *  throw `SignBroadcastError` (its `stage` says whether anything may have moved). */
   onSign: (messages: any[], label?: string, options?: OnSignOptions) => Promise<DeliverTxResponse>;
-  /** `preserveReturnTo` = "switch account": keep the deep link + Yoma hand-off marker. */
   /**
+   * `preserveReturnTo` = "switch account": keep the deep link + Yoma hand-off
+   * marker, and for a Yoma account start a fresh Yoma sign-in (`prompt=login`)
+   * after the hub and Yoma have signed the person out.
+   * `keepProviderSession` (with `preserveReturnTo`) = the automatic switch to
+   * the Yoma account of a hand-off: sign out of Jambo only, leave the hub and
+   * Yoma alone, end on /auth (which signs that Yoma account in by itself).
    * `keepQueuedClaims`: leave claims saved on this phone to send later (lib/pwa/outbox).
    * For a logout the user signs straight back in from; a normal logout deletes them.
    */
-  logout: (options?: { preserveReturnTo?: boolean; keepQueuedClaims?: boolean }) => Promise<void>;
+  logout: (options?: LogoutOptions) => Promise<void>;
 }
 
 export const AuthContext = createContext<AuthContextType>({
@@ -41,6 +53,7 @@ export const AuthContext = createContext<AuthContextType>({
   did: null,
   displayName: null,
   email: null,
+  authProvider: null,
   sessionAuthenticatorId: null,
   matrixUserId: null,
   matrixRoomId: null,

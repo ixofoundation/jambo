@@ -12,9 +12,15 @@ export default defineConfig({
       '@utils': r('./utils'),
       '@hooks': r('./hooks'),
       '@store': r('./store'),
+      '@components': r('./components'),
+      '@contexts': r('./contexts'),
+      '@providers': r('./providers'),
       lib: r('./lib'),
     },
   },
+  // Component tests (react-test-renderer, no DOM) import .tsx pages and
+  // providers: compile their JSX the way Next does (the React 17+ runtime).
+  esbuild: { jsx: 'automatic' },
   test: {
     environment: 'node',
     // The USDC registry is per network; the tests exercise the mainnet one.
