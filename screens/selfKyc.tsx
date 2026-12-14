@@ -31,13 +31,15 @@ import {
   type SelfCheckPhase,
 } from '@utils/self/checkView';
 import { createSelfLink, getSelfLinkStatus } from '@utils/self/client';
+import { isInAppBrowser } from '@utils/self/inAppBrowser';
 import { clearPendingSelfLink, loadPendingSelfLink } from '@utils/self/pendingLink';
 import { secureLoad } from '@utils/storage';
 import type { SelfLinkErrorCode, SelfLinkStatus, SelfLinkStatusResult } from 'types/kyc';
 
 /**
  * The Self identity check (docs/self-kyc-plan.md 4.3): asks for a single-use
- * link, opens it in a new tab, and follows the check from here until the
+ * link, opens it in a new tab (in this one inside another app's built-in
+ * browser, see utils/self/inAppBrowser), and follows the check from here until the
  * credential is in the person's Auth Hub wallet.
  *
  * The link URL is a bearer secret (whoever opens it first does the check). It
@@ -383,7 +385,9 @@ export default function SelfKycScreen() {
     // first register the person's signing key on chain; that is signed with the
     // session key and asks nothing of the person (this page only shows
     // "Confirming…" meanwhile), so the new tab taking the focus is harmless.
-    const tab = openBlankTab();
+    // No new tab inside another app's browser: it may never appear, and the page
+    // would not know. The link is then one tap away ("Open the check" below).
+    const tab = isInAppBrowser() ? null : openBlankTab();
     setBusy(true);
     void (async () => {
       const result = await createSelfLink({ userDid: did, address, onSign }).catch(
@@ -406,7 +410,7 @@ export default function SelfKycScreen() {
         case 'created': {
           linkUrlRef.current = { url: result.url, expiresAt: result.expiresAt };
           setReopenUntil(result.expiresAt);
-          // A blocked pop-up leaves the link one tap away ("Open the check" below).
+          // No usable tab leaves the link one tap away ("Open the check" below).
           setPopupBlocked(!sendTabTo(tab, result.url));
           setPhase('waiting');
           setLinkId(result.linkId);
@@ -433,6 +437,10 @@ export default function SelfKycScreen() {
       dropLinkUrl();
       return;
     }
+    if (isInAppBrowser()) {
+      window.location.href = held.url;
+      return;
+    }
     setPopupBlocked(false);
     let tab: Window | null = null;
     try {
@@ -441,6 +449,19 @@ export default function SelfKycScreen() {
       tab = null;
     }
     if (!sendTabTo(tab, held.url)) window.location.href = held.url;
+  }, [dropLinkUrl]);
+
+  /**
+   * For a person whose new tab never showed: some browsers hand back a tab that
+   * isn't there, which can't be detected. Coming back here follows the check by its id.
+   */
+  const openHeldLinkHere = useCallback(() => {
+    const held = linkUrlRef.current;
+    if (!held || !isSelfLinkOpenable(held.expiresAt)) {
+      dropLinkUrl();
+      return;
+    }
+    window.location.href = held.url;
   }, [dropLinkUrl]);
 
   const retryKyc = useCallback(() => {
@@ -615,7 +636,9 @@ export default function SelfKycScreen() {
       text = progressCopy?.text ?? 'Looking up where your check stands…';
       working = true;
       if (progress === 'popup_blocked') {
-        text = 'Your browser didn’t open the new tab. Tap “Open the check” to continue.';
+        text = isInAppBrowser()
+          ? 'Tap “Open the check” to continue. If the check or your camera doesn’t work here, open Jambo in Chrome or Safari and start again.'
+          : 'Your browser didn’t open the new tab. Tap “Open the check” to continue.';
         working = false;
       } else if (progress === 'limit') {
         title = SELF_LIMIT_TITLE;
@@ -635,6 +658,11 @@ export default function SelfKycScreen() {
               onClick={openHeldLink}
             >
               {progress === 'popup_blocked' ? 'Open the check' : 'Open the check again'}
+            </button>
+          )}
+          {canReopen && progress === 'phase' && phase === 'waiting' && (
+            <button type='button' className='btn btn--block btn--ghost' onClick={openHeldLinkHere}>
+              No new tab? Open it here
             </button>
           )}
           {progress === 'stranded' && (
