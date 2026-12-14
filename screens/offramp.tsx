@@ -40,7 +40,12 @@ import {
   fetchSupportedCountries,
   isRampKycCredentialFailureCode,
 } from 'lib/yellowcard/offrampClient';
-import { OFFRAMP_DEPOSIT_UNCONFIRMED, offrampDecisionView, offrampErrorMessage } from 'lib/yellowcard/offrampDecision';
+import {
+  OFFRAMP_DEPOSIT_UNCONFIRMED,
+  OFFRAMP_TRANSFER_CHECKING,
+  offrampDecisionView,
+  offrampErrorMessage,
+} from 'lib/yellowcard/offrampDecision';
 import { ALL_COUNTRY_OPTIONS, countryOptions } from '@utils/countries';
 import { type KycPrefill, loadKycPrefill, waitForKycCredentialSource } from '@utils/kycPrefill';
 import { noteKycCredentialRejected, selectKycCredentialJwt } from '@utils/approvePayment';
@@ -1019,6 +1024,10 @@ export default function OfframpScreen() {
         persistProfile();
       } catch {
         // The offramp hook's own error (customer wording) shows below the form.
+      } finally {
+        // USDC may have left the wallet: the balance (and the "Complete" check below) must not
+        // keep the figure from before.
+        setBalanceRefresh((n) => n + 1);
       }
     },
     [
@@ -1090,10 +1099,15 @@ export default function OfframpScreen() {
     }
   }, [amountNum, readyNowMicro, onWithdraw]);
 
+  // "Complete" never sends on what this screen last saw: the hook locks the withdrawal, settles
+  // any transfer signed for it on chain, reads the row from the worker afresh and the balance
+  // from the chain right before signing (hooks/useOfframp `retryBridge`).
   const onRetry = useCallback(
     async (tx: OfframpTransaction) => {
+      if (offramp.inFlight[tx.id]) return;
       const sendUsdc = tx.send_amount_usdc ?? tx.amount_usd;
-      // Re-sending spends the withdrawable USDC: check it still covers the amount.
+      // Re-sending spends the withdrawable USDC: a first check on the figure shown (the hook
+      // reads it again from the chain before signing).
       const base = sendUsdc == null ? null : toMicro(sendUsdc);
       const needMicro = base != null && /^\d+$/.test(base) ? BigInt(base) : null;
       if (needMicro != null && usdcMicro != null && usdcMicro < needMicro) {
@@ -1111,6 +1125,7 @@ export default function OfframpScreen() {
         /* surfaced via offramp.error */
       } finally {
         setRetryingId(null);
+        setBalanceRefresh((n) => n + 1);
       }
     },
     [offramp, usdcMicro, upgradeableMicro],
@@ -1741,7 +1756,11 @@ export default function OfframpScreen() {
                         : bridging || depositState
                         ? 'sending'
                         : describePayoutStatus(tx.status);
-                      const inProgress = (offramp.active?.id === tx.id && busy) || retryingId === tx.id;
+                      // A send or registration for it under way, or its own transfer not settled on chain yet.
+                      const txInFlight = !!offramp.inFlight[tx.id];
+                      const txChecking = !!offramp.checking[tx.id];
+                      const inProgress =
+                        (offramp.active?.id === tx.id && busy) || retryingId === tx.id || txInFlight || txChecking;
                       const skipState = skipStatuses[tx.id] ?? '';
                       // Skip reports STATE_ABANDONED when its tracking stalls (>10 min) on a long
                       // route — keep treating that as in transit for the poll window before offering
@@ -1789,6 +1808,12 @@ export default function OfframpScreen() {
                             </div>
                           )}
 
+                          {txChecking && depositState !== 'unconfirmed' && !outcome && !tx.skip_tx_hash && (
+                            <div className={styles.completeBar}>
+                              <span className={styles.warnLine}>{OFFRAMP_TRANSFER_CHECKING}</span>
+                            </div>
+                          )}
+
                           {canComplete && !RAMPS_PAUSED && (
                             <div className={styles.completeBar}>
                               <span className={styles.warnLine}>
@@ -1800,8 +1825,8 @@ export default function OfframpScreen() {
                                 bgColor={BUTTON_BG_COLOR.primary}
                                 borderColor={BUTTON_BORDER_COLOR.primary}
                                 color={BUTTON_COLOR.white}
-                                disabled={retryingId === tx.id}
-                                onClick={() => onRetry(tx)}
+                                disabled={retryingId === tx.id || txInFlight}
+                                onClick={() => void onRetry(tx)}
                               />
                             </div>
                           )}

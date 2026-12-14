@@ -66,6 +66,11 @@ export const OFFRAMP_NOT_THROUGH =
 export const OFFRAMP_DEPOSIT_UNCONFIRMED =
   'We couldn’t confirm this transfer. Your USDC isn’t lost — please contact support and we’ll sort it out.';
 
+/** A transfer was signed for this withdrawal and the network has not settled it yet: it is
+ *  watched, and never sent a second time. */
+export const OFFRAMP_TRANSFER_CHECKING =
+  'We’re checking your transfer with the network. Please don’t send it again — this updates by itself.';
+
 /** `409 deposit_already_recorded` (yellowcard-worker fix round, 30 Oct 2026). */
 export const OFFRAMP_DEPOSIT_RECORDED_ELSEWHERE =
   'We’ve already recorded a transfer for this withdrawal. Check “Your withdrawals” before trying again.';

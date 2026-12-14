@@ -1,0 +1,86 @@
+import type { OfframpTransaction } from 'lib/yellowcard/offrampClient';
+import { DEPOSIT_NOT_FOUND_AFTER_MS } from 'lib/yellowcard/pendingDeposit';
+import type { IxoTxLookup } from '@utils/ixoTxLookup';
+
+/**
+ * The rules that keep a withdrawal from being bridged twice (hooks/useOfframp). Pure;
+ * unit-tested in transferGuard.test.ts.
+ *
+ * Incident, 14 Dec 2026 (mainnet): the first transfer was recorded by the background retry, but
+ * the history list on screen was older than that, so "Complete" was offered and a second,
+ * identical transfer was signed. It only failed because the wallet was already empty.
+ * From then on a re-send needs BOTH:
+ *  - the withdrawal as the worker has it NOW (`GET /offramp/{id}`) to still wait for its transfer
+ *    (`resendBlock`), and
+ *  - any transfer this browser signed for it to be provably not through on chain
+ *    (`judgeTransfer` → `failed` / `never_sent`).
+ */
+
+/** A YellowCard settlement this close to its deadline is not worth a new transfer. */
+export const RESEND_EXPIRY_MARGIN_MS = 90_000;
+
+/**
+ * Why a withdrawal must NOT get a new bridge transfer, from the worker's current row; null when
+ * it still waits for its first one:
+ *  - `recorded`: the worker holds a transfer for it (it follows that one to its end);
+ *  - `moved_on`: its status is past "waiting for your transfer", or a bridge status is set;
+ *  - `expiring`: the settlement deadline is (nearly) over;
+ *  - `no_address`: there is nowhere to send to.
+ */
+export type ResendBlock = 'recorded' | 'moved_on' | 'expiring' | 'no_address';
+
+export function resendBlock(row: OfframpTransaction, nowMs: number): ResendBlock | null {
+  if (row.skip_tx_hash) return 'recorded';
+  if (row.status !== 'created' || row.skip_status) return 'moved_on';
+  if (!row.deposit_address) return 'no_address';
+  if (row.expires_at == null || row.expires_at * 1000 - nowMs <= RESEND_EXPIRY_MARGIN_MS) return 'expiring';
+  return null;
+}
+
+/**
+ * What the chain says about a transfer this browser signed (`signedAt`: ms since epoch):
+ *  - `success`: in a block with code 0 — the money moved; never send again, register this hash;
+ *  - `failed`: in a block with a failure code — nothing moved (except the fee); may be sent again;
+ *  - `never_sent`: still unknown to the chain long after signing — it never went out (and it
+ *    cannot land next to a later send: a signed transaction is only valid at its own account
+ *    sequence, which the later send uses up);
+ *  - `unknown`: not in a block yet, or the chain could not be asked — wait and ask again.
+ */
+export type TransferVerdict = 'success' | 'failed' | 'never_sent' | 'unknown';
+
+export function judgeTransfer(lookup: IxoTxLookup, signedAt: number, nowMs: number): TransferVerdict {
+  if (lookup?.found) return lookup.code === 0 ? 'success' : 'failed';
+  if (lookup && !lookup.found && nowMs - signedAt > DEPOSIT_NOT_FOUND_AFTER_MS) return 'never_sent';
+  return 'unknown';
+}
+
+/** How long to keep asking the chain about a transfer whose broadcast confirmation timed out,
+ *  before handing it to the background check. */
+export const CONFIRM_WAIT_MS = 30_000;
+export const CONFIRM_POLL_EVERY_MS = 3_000;
+
+/**
+ * Asks the chain about `txHash` until it is in a block (`success` / `failed`) or `waitMs` has
+ * passed (`unknown`). Never decides `never_sent`: that needs the much longer wait of
+ * `judgeTransfer`, done by the background check.
+ */
+export async function waitForTransfer(params: {
+  txHash: string;
+  lookup: (txHash: string) => Promise<IxoTxLookup>;
+  waitMs?: number;
+  everyMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+}): Promise<'success' | 'failed' | 'unknown'> {
+  const waitMs = params.waitMs ?? CONFIRM_WAIT_MS;
+  const everyMs = params.everyMs ?? CONFIRM_POLL_EVERY_MS;
+  const sleep = params.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const now = params.now ?? Date.now;
+  const until = now() + waitMs;
+  for (;;) {
+    const found = await params.lookup(params.txHash);
+    if (found?.found) return found.code === 0 ? 'success' : 'failed';
+    if (now() + everyMs > until) return 'unknown';
+    await sleep(everyMs);
+  }
+}
