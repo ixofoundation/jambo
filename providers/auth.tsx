@@ -4,6 +4,7 @@ import { AuthContext, type OnSignOptions } from '@contexts/auth';
 import authConstants from '@constants/auth';
 import { secureSave, secureLoad } from '@utils/storage';
 import { clearSessionLock } from '@utils/sessionLock';
+import { holdReload } from 'lib/chunkRecovery';
 import { secret } from '@utils/secrets';
 import { cleanUrlString } from '@utils/url';
 import { clearReturnTo, saveReturnTo, suppressReturnTo } from '@utils/returnTo';
@@ -348,6 +349,8 @@ export const AuthProvider = ({ children }: HTMLAttributes<HTMLDivElement>) => {
 
     const label = labelOverride || getTxLabel(messages);
     setSigningState({ visible: true, label });
+    // A failed code download must never reload the page mid-signature.
+    const releaseReload = holdReload();
 
     try {
       // Loaded on first use: the signing code is not part of the app shell.
@@ -367,6 +370,8 @@ export const AuthProvider = ({ children }: HTMLAttributes<HTMLDivElement>) => {
     } catch (err) {
       setSigningState({ visible: false, label: '' });
       throw err;
+    } finally {
+      releaseReload();
     }
   }, []);
 
@@ -397,6 +402,8 @@ export const AuthProvider = ({ children }: HTMLAttributes<HTMLDivElement>) => {
     // belong to the account signing out — never to the next login.
     clearLinkState();
     setIsLoggingOut(true);
+    // Sign-out ends in its own navigation; a failed chunk must not reload first.
+    holdReload();
     // Captured while the account is still in Redux (user context) and before
     // clearAllState() resets the PostHog person. The Matrix cleanup below gives
     // the SDK's batch time to flush before the navigation to /auth.
