@@ -1,7 +1,7 @@
 import { MsgAddVerification, MsgCreateIidDocument, Verification } from '@ixo/impactxclient-sdk/codegen/ixo/iid/v1beta1/tx';
 import { VerificationMethod } from '@ixo/impactxclient-sdk/codegen/ixo/iid/v1beta1/types';
 import { createIidVerificationMethods } from '@ixo/impactxclient-sdk/messages/iid';
-import { createQueryClient } from '@ixo/impactxclient-sdk/queries';
+import { createChainQueryClient } from 'lib/chain/query';
 import { generateSecpDid } from '@ixo/impactxclient-sdk/utils/did';
 import { AccountData, OfflineSigner } from '@cosmjs/proto-signing';
 import base58 from 'bs58';
@@ -17,7 +17,7 @@ import { signAndBroadcastWithMnemonic } from './transaction';
  */
 export async function checkIidDocumentExists(did: string) {
   try {
-    const queryClient = await createQueryClient(CHAIN_RPC_URL);
+    const queryClient = await createChainQueryClient(CHAIN_RPC_URL);
     const iidDocumentResponse = await queryClient.ixo.iid.v1beta1.iidDocument({ id: did });
     if (!iidDocumentResponse?.iidDocument?.id) {
       return false;
@@ -107,7 +107,7 @@ export async function createIidDocumentIfNotExists({
 
 export async function hasEd25519VerificationMethod(did: string, publicKeyBase58: string): Promise<boolean> {
   try {
-    const queryClient = await createQueryClient(CHAIN_RPC_URL);
+    const queryClient = await createChainQueryClient(CHAIN_RPC_URL);
     const iidDocumentResponse = await queryClient.ixo.iid.v1beta1.iidDocument({ id: did });
     const doc = iidDocumentResponse?.iidDocument;
     if (!doc) return false;

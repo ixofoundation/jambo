@@ -1,4 +1,4 @@
-import { createQueryClient } from '@ixo/impactxclient-sdk/queries';
+import { createChainQueryClient } from 'lib/chain/query';
 
 import { CHAIN_RPC_URL } from '@constants/common';
 import { fetchWithTimeout, PRE_SIGN_TIMEOUT_MS, withTimeout } from '@utils/fetchTimeout';
@@ -143,7 +143,7 @@ export async function getVoucherBalance(baseUrl: string, owner: string): Promise
   try {
     const vouchers = await fetchVoucherList(baseUrl);
     if (vouchers.every((voucher) => voucher.tokenIds.length === 0)) return 0;
-    const client = await withTimeout(createQueryClient(CHAIN_RPC_URL), PRE_SIGN_TIMEOUT_MS, 'rpc connect');
+    const client = await withTimeout(createChainQueryClient(CHAIN_RPC_URL), PRE_SIGN_TIMEOUT_MS, 'rpc connect');
     return await queryVoucherBalance(client as unknown as WasmQueryClient, owner, vouchers);
   } catch {
     return null;

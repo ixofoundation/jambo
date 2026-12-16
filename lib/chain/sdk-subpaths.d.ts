@@ -58,3 +58,51 @@ declare module '@ixo/impactxclient-sdk/codegen/ixo/smartaccount/v1beta1/tx' {
 declare module '@ixo/impactxclient-sdk/codegen/ixo/token/v1beta1/tx' {
   export * from '@ixo/impactxclient-sdk/types/codegen/ixo/token/v1beta1/tx';
 }
+declare module '@ixo/impactxclient-sdk/codegen/cosmos/authz/v1beta1/query' {
+  export * from '@ixo/impactxclient-sdk/types/codegen/cosmos/authz/v1beta1/query';
+}
+declare module '@ixo/impactxclient-sdk/codegen/cosmos/authz/v1beta1/query.rpc.Query' {
+  export * from '@ixo/impactxclient-sdk/types/codegen/cosmos/authz/v1beta1/query.rpc.Query';
+}
+declare module '@ixo/impactxclient-sdk/codegen/cosmos/bank/v1beta1/query' {
+  export * from '@ixo/impactxclient-sdk/types/codegen/cosmos/bank/v1beta1/query';
+}
+declare module '@ixo/impactxclient-sdk/codegen/cosmos/bank/v1beta1/query.rpc.Query' {
+  export * from '@ixo/impactxclient-sdk/types/codegen/cosmos/bank/v1beta1/query.rpc.Query';
+}
+declare module '@ixo/impactxclient-sdk/codegen/cosmos/feegrant/v1beta1/feegrant' {
+  export * from '@ixo/impactxclient-sdk/types/codegen/cosmos/feegrant/v1beta1/feegrant';
+}
+declare module '@ixo/impactxclient-sdk/codegen/cosmos/feegrant/v1beta1/query' {
+  export * from '@ixo/impactxclient-sdk/types/codegen/cosmos/feegrant/v1beta1/query';
+}
+declare module '@ixo/impactxclient-sdk/codegen/cosmos/feegrant/v1beta1/query.rpc.Query' {
+  export * from '@ixo/impactxclient-sdk/types/codegen/cosmos/feegrant/v1beta1/query.rpc.Query';
+}
+declare module '@ixo/impactxclient-sdk/codegen/cosmos/tx/v1beta1/service' {
+  export * from '@ixo/impactxclient-sdk/types/codegen/cosmos/tx/v1beta1/service';
+}
+declare module '@ixo/impactxclient-sdk/codegen/cosmos/tx/v1beta1/service.rpc.Service' {
+  export * from '@ixo/impactxclient-sdk/types/codegen/cosmos/tx/v1beta1/service.rpc.Service';
+}
+declare module '@ixo/impactxclient-sdk/codegen/cosmwasm/wasm/v1/query' {
+  export * from '@ixo/impactxclient-sdk/types/codegen/cosmwasm/wasm/v1/query';
+}
+declare module '@ixo/impactxclient-sdk/codegen/cosmwasm/wasm/v1/query.rpc.Query' {
+  export * from '@ixo/impactxclient-sdk/types/codegen/cosmwasm/wasm/v1/query.rpc.Query';
+}
+declare module '@ixo/impactxclient-sdk/codegen/ixo/claims/v1beta1/authz' {
+  export * from '@ixo/impactxclient-sdk/types/codegen/ixo/claims/v1beta1/authz';
+}
+declare module '@ixo/impactxclient-sdk/codegen/ixo/claims/v1beta1/query' {
+  export * from '@ixo/impactxclient-sdk/types/codegen/ixo/claims/v1beta1/query';
+}
+declare module '@ixo/impactxclient-sdk/codegen/ixo/claims/v1beta1/query.rpc.Query' {
+  export * from '@ixo/impactxclient-sdk/types/codegen/ixo/claims/v1beta1/query.rpc.Query';
+}
+declare module '@ixo/impactxclient-sdk/codegen/ixo/iid/v1beta1/query' {
+  export * from '@ixo/impactxclient-sdk/types/codegen/ixo/iid/v1beta1/query';
+}
+declare module '@ixo/impactxclient-sdk/codegen/ixo/iid/v1beta1/query.rpc.Query' {
+  export * from '@ixo/impactxclient-sdk/types/codegen/ixo/iid/v1beta1/query.rpc.Query';
+}

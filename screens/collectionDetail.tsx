@@ -1,8 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/router';
 import { GrantAuthorization } from '@ixo/impactxclient-sdk/types/codegen/cosmos/authz/v1beta1/authz';
-import { createQueryClient } from '@ixo/impactxclient-sdk/queries';
-import { createRegistry } from '@ixo/impactxclient-sdk/stargate_client/customRegistries';
+import { createChainQueryClient, decodeClaimAuthorization } from 'lib/chain/query';
 import { createMatrixBidBotClient } from '@ixo/matrixclient-sdk';
 
 import { fetchCollectionByCollectionId, fetchClaimsByCollectionId } from '@utils/claims';
@@ -99,7 +98,7 @@ export default function CollectionDetail({ entityDid, collectionId }: Collection
       if (cancelledRef.current) return;
       if (col.admin === address) addAuth('admin');
       else removeAuth('admin');
-      const queryClient = await createQueryClient(CHAIN_RPC_URL);
+      const queryClient = await createChainQueryClient(CHAIN_RPC_URL);
       const [granteeGrants, entity, protocolEntity] = await Promise.all([
         queryClient.cosmos.authz.v1beta1.granteeGrants({ grantee: address }),
         fetchProtocolEntity(col.entity),
@@ -111,7 +110,7 @@ export default function CollectionDetail({ entityDid, collectionId }: Collection
       const linkedResources = protocolEntity?.linkedResource ?? [];
       setHasBcoForm(linkedResources.some((r: any) => r?.id?.includes('#bco')));
       const grants = granteeGrants.grants as GrantAuthorization[];
-      const registry = createRegistry();
+      const registry = { decode: decodeClaimAuthorization };
       const targetCollectionId = claimCollectionIdRef.current;
 
       function grantMatchesCollection(g: GrantAuthorization, typeUrl: string): boolean {

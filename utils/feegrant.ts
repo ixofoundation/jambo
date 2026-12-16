@@ -1,5 +1,4 @@
-import { createQueryClient } from '@ixo/impactxclient-sdk/queries';
-import { createRegistry } from '@ixo/impactxclient-sdk/stargate_client/customRegistries';
+import { createChainQueryClient, decodeFeeAllowance } from 'lib/chain/query';
 import { Grant } from '@ixo/impactxclient-sdk/types/codegen/cosmos/feegrant/v1beta1/feegrant';
 import { Timestamp } from '@ixo/impactxclient-sdk/types/codegen/google/protobuf/timestamp';
 import { Coin } from '@cosmjs/proto-signing';
@@ -41,7 +40,7 @@ export async function grantFeegrant(address: string): Promise<void> {
  */
 export async function queryAddressAllowances(address: string) {
   try {
-    const queryClient = await createQueryClient(CHAIN_RPC_URL);
+    const queryClient = await createChainQueryClient(CHAIN_RPC_URL);
     const allowancesResponse = await queryClient.cosmos.feegrant.v1beta1.allowances({
       grantee: address,
     });
@@ -80,7 +79,7 @@ export async function checkAddressFeegrant(address: string) {
  * @returns The decoded grants
  */
 export const decodeGrants = (grants: Grant[]) => {
-  const registry = createRegistry();
+  const registry = { decode: decodeFeeAllowance };
 
   return (grants ?? []).map((grant) => {
     const allowance = grant.allowance as DecodeObject;
