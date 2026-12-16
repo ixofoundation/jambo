@@ -12,6 +12,7 @@
 import './promiseWithResolvers';
 import { ClientEvent, createClient, IndexedDBStore, SyncState } from 'matrix-js-sdk';
 import type { MatrixClient, SyncStateData } from 'matrix-js-sdk';
+import { initAsync as initCryptoWasm } from '@matrix-org/matrix-sdk-crypto-wasm';
 
 import cons, { cryptoDbPrefixForDevice, LEGACY_CRYPTO_DB_PREFIX } from '@constants/matrix';
 import { secureSave } from '@utils/storage';
@@ -32,6 +33,15 @@ import {
 // SDK helpers the shell modules call on demand (secret storage keys, encryption repair).
 export { deriveRecoveryKeyFromPassphrase } from 'matrix-js-sdk/lib/crypto-api/key-passphrase';
 export { calculateKeyCheck, trimTrailingEquals } from 'matrix-js-sdk/lib/secret-storage';
+
+/**
+ * Start downloading and compiling the crypto wasm now, so it overlaps other work (the Matrix
+ * login, opening the sync store). `initRustCrypto` later awaits the same, memoised, promise.
+ * Errors are left to `initRustCrypto`, which reports them where they are handled today.
+ */
+export function preloadCryptoWasm(): void {
+  initCryptoWasm().catch(() => undefined);
+}
 
 // =================================================================================================
 // AUTH
@@ -212,6 +222,7 @@ async function createMatrixClientOnce(isSelfHealRetry: boolean): Promise<MatrixC
   };
 
   try {
+    preloadCryptoWasm();
     await indexedDBStore.startup();
     throwIfStopped();
     try {
