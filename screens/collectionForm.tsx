@@ -1,7 +1,11 @@
 import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
-import { createQueryClient, createRegistry, cosmos, ixo } from '@ixo/impactxclient-sdk';
+import { MsgExec } from '@ixo/impactxclient-sdk/codegen/cosmos/authz/v1beta1/tx';
+import { Coin } from '@ixo/impactxclient-sdk/codegen/cosmos/base/v1beta1/coin';
+import { MsgEvaluateClaim, MsgSubmitClaim } from '@ixo/impactxclient-sdk/codegen/ixo/claims/v1beta1/tx';
+import { createChainQueryClient, decodeClaimAuthorization } from 'lib/chain/query';
+import { prefetchSigner } from 'lib/chain/prefetchSigner';
 import { GrantAuthorization } from '@ixo/impactxclient-sdk/types/codegen/cosmos/authz/v1beta1/authz';
 import { createMatrixBidBotClient, createMatrixClaimBotClient } from '@ixo/matrixclient-sdk';
 
@@ -140,6 +144,8 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
   const kycProfileRef = useRef<KycPrefill | null>(null);
   const approvePaymentPrefillAppliedRef = useRef(false);
 
+  // Submit signs on chain: warm the signing code at idle so the press does not wait for it.
+  useEffect(() => prefetchSigner(), []);
   useEffect(() => {
     baseClaimCIDRef.current = baseClaimCID;
   }, [baseClaimCID]);
@@ -199,9 +205,9 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
     (async () => {
       try {
         const col = await fetchCollectionByCollectionId(collectionId);
-        const queryClient = await createQueryClient(CHAIN_RPC_URL);
+        const queryClient = await createChainQueryClient(CHAIN_RPC_URL);
         const granteeGrants = await queryClient.cosmos.authz.v1beta1.granteeGrants({ grantee: address });
-        const registry = createRegistry();
+        const registry = { decode: decodeClaimAuthorization };
         const grants = granteeGrants.grants as GrantAuthorization[];
         const hasEval = grants?.find((g) => {
           if (g.authorization?.typeUrl !== TRANSACTION_TYPES.EvaluateClaimAuthorization || g.granter !== col.admin)
@@ -543,7 +549,7 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
       const amountField =
         status === 'approve' && customAmount && Number(customAmount.amount) > 0
           ? [
-              cosmos.base.v1beta1.Coin.fromPartial({
+              Coin.fromPartial({
                 denom: customAmount.denom,
                 amount: customAmount.amount,
               }),
@@ -552,12 +558,12 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
 
       const message = {
         typeUrl: '/cosmos.authz.v1beta1.MsgExec',
-        value: cosmos.authz.v1beta1.MsgExec.fromPartial({
+        value: MsgExec.fromPartial({
           grantee: address,
           msgs: [
             {
               typeUrl: '/ixo.claims.v1beta1.MsgEvaluateClaim',
-              value: ixo.claims.v1beta1.MsgEvaluateClaim.encode({
+              value: MsgEvaluateClaim.encode({
                 claimId: viewClaimId,
                 collectionId: collectionId,
                 oracle: did,
@@ -770,12 +776,12 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
             setSubmitting({ active: true, label: 'Submitting to blockchain...' });
             const message = {
               typeUrl: '/cosmos.authz.v1beta1.MsgExec',
-              value: cosmos.authz.v1beta1.MsgExec.fromPartial({
+              value: MsgExec.fromPartial({
                 grantee: address,
                 msgs: [
                   {
                     typeUrl: '/ixo.claims.v1beta1.MsgSubmitClaim',
-                    value: ixo.claims.v1beta1.MsgSubmitClaim.encode({
+                    value: MsgSubmitClaim.encode({
                       // SDK 3.x field; encode() needs it set, '' is not written (same bytes).
                       memberAddress: '',
                       adminAddress: col.admin as string,
