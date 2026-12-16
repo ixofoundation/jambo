@@ -4,7 +4,7 @@ vi.mock('@ixo/impactxclient-sdk', () => ({
   ibc: { applications: { transfer: { v1: { MsgTransfer: { fromPartial: (v: unknown) => v } } } } },
 }));
 
-import { SignBroadcastError } from 'lib/authHub/signAndBroadcast';
+import { SignBroadcastError } from 'lib/authHub/signBroadcastError';
 import { UnroutableChainError } from 'lib/skip/chainAddresses';
 import { BridgeBuildError, BridgeQuoteError } from 'lib/skip/skipBridge';
 import { RampApiError } from 'lib/yellowcard/offrampClient';
