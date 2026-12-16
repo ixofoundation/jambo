@@ -6,6 +6,7 @@ import { Coin } from '@ixo/impactxclient-sdk/codegen/cosmos/base/v1beta1/coin';
 import { MsgEvaluateClaim, MsgSubmitClaim } from '@ixo/impactxclient-sdk/codegen/ixo/claims/v1beta1/tx';
 import { createChainQueryClient, decodeClaimAuthorization } from 'lib/chain/query';
 import { prefetchSigner } from 'lib/chain/prefetchSigner';
+import { holdReload } from 'lib/chunkRecovery';
 import { GrantAuthorization } from '@ixo/impactxclient-sdk/types/codegen/cosmos/authz/v1beta1/authz';
 import { createMatrixBidBotClient, createMatrixClaimBotClient } from '@ixo/matrixclient-sdk';
 
@@ -725,6 +726,9 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
         const submissionProps = { flowType: 'claim-submission' as const, entityDid, collectionId };
         let claimSubmissionStarted = false;
         let claimSubmissionReported = false;
+        // A failed code download must never reload the page mid-submit (it would lose the
+        // answers and could leave a claim half sent); the chunk notice is shown instead.
+        const releaseReload = holdReload();
         try {
           await awaitCompletion();
           if (surveyMode === 'bco' || surveyMode === 'bev') {
@@ -825,6 +829,8 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
           console.error('error', err);
           model.completeText = 'Try again';
           model.onCompleting.add(preventComplete);
+        } finally {
+          releaseReload();
         }
       }
 
