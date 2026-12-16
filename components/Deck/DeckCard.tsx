@@ -2,6 +2,8 @@ import { FC, useEffect, useRef, useState } from 'react';
 
 import { BadgeCheckIcon, MapPinIcon } from '@components/Icons/icons';
 
+import HeroImg from './HeroImg';
+
 export type SwipeDir = 'apply' | 'skip' | 'save';
 
 export interface DeckCardData {
@@ -187,8 +189,7 @@ export const DeckCard: FC<Props> = ({ card, top, depth, seed = 0, forceExit, onD
             <img src={card.image} alt='' className='deck-card__logo' draggable={false} />
           </>
         ) : (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={card.image} alt='' className='deck-card__img' draggable={false} onError={() => setImgFailed(true)} />
+          <HeroImg src={card.image} className='deck-card__img' draggable={false} onFail={() => setImgFailed(true)} />
         )
       )}
       <div className='deck-card__scrim' />

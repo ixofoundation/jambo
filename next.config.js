@@ -13,6 +13,8 @@ const withTM = require('next-transpile-modules')([
   '@ixo/names-client',
 ]);
 
+const imageHosts = require('./components/Deck/imageHosts.json');
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
@@ -81,8 +83,23 @@ const nextConfig = {
     // !! WARN !!
     ignoreBuildErrors: true,
   },
+  /**
+   * Image optimiser (/_next/image; on Vercel it is Vercel Image Optimization
+   * and counts against the project's image quota). Used only for entity hero
+   * images (components/Deck/heroImage.ts), which fall back to the original URL
+   * on any optimiser error. Next 12.1.6 matches `domains` exactly (no
+   * wildcards, no remotePatterns), so only the IXO hosts that store entity
+   * profile media are listed; nothing else can be fetched through it. The
+   * three former hosts were not used by any code (no next/image anywhere) and
+   * let anyone resize files from any GitHub repo or S3 bucket through us.
+   * SVG stays refused (dangerouslyAllowSVG off). Profile media on these hosts
+   * is content addressed (IPFS CIDs, cellnode /public/<cid>), so a long cache
+   * time is safe; WebP only (AVIF costs more CPU per transform).
+   */
   images: {
-    domains: ['raw.githubusercontent.com', 'app.osmosis.zone', 's3.amazonaws.com'],
+    domains: imageHosts.hosts,
+    formats: ['image/webp'],
+    minimumCacheTTL: 60 * 60 * 24 * 30,
   },
 };
 

@@ -19,6 +19,7 @@ import {
   subscribeDeckPrefs,
 } from '@utils/deckPrefs';
 import DeckCard, { DeckCardData, SwipeDir } from '@components/Deck/DeckCard';
+import HeroImg from '@components/Deck/HeroImg';
 import { isCleanupEntity, openCleanup } from '@constants/cleanup';
 import { track } from 'lib/analytics/client';
 import { AnalyticsEvents } from 'lib/analytics/events';
@@ -633,10 +634,8 @@ function DetailSheet({
               />
             </div>
           ) : card.image ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
+            <HeroImg
               src={card.image}
-              alt=''
               style={{
                 width: '100%',
                 height: 190,
