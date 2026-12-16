@@ -1,10 +1,9 @@
 import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { useRouter } from 'next/router';
+import dynamic from 'next/dynamic';
 import { createQueryClient, createRegistry, cosmos, ixo } from '@ixo/impactxclient-sdk';
 import { GrantAuthorization } from '@ixo/impactxclient-sdk/types/codegen/cosmos/authz/v1beta1/authz';
 import { createMatrixBidBotClient, createMatrixClaimBotClient } from '@ixo/matrixclient-sdk';
-import { Model } from 'survey-core';
-import { Survey } from 'survey-react-ui';
 
 import {
   fetchCollectionByCollectionId,
@@ -21,14 +20,7 @@ import { CHAIN_RPC_URL } from '@constants/common';
 import { TRANSACTION_TYPES } from '@constants/transaction';
 import { fetchProtocolEntity } from '@utils/entity';
 import { getAdditionalInfo, getServiceEndpoint, cleanUrlString, getCachedTemplate } from '@utils/url';
-import { themeJson } from '@constants/surveyTheme';
-import {
-  configureFileQuestions,
-  createAttachUploadHandler,
-  createAttachDownloadHandler,
-} from '@constants/surveyDefaultConfig';
-import { createAttachPdfPreviewHandler } from '@constants/surveyPdfPreview';
-import '../lib/here'; // registers the `map-grid-selector` SurveyJS question type
+import { loadClaimFormSurvey, type ClaimFormSurvey } from './collectionFormSurveyLoader';
 import { secret } from '@utils/secrets';
 import { secureLoad } from '@utils/storage';
 import authConstants from '@constants/auth';
@@ -42,8 +34,6 @@ import { useAppSelector, useAppDispatch } from '@store/hooks';
 import { saveDraft, clearDraft } from '@store/slices/claimDraftsSlice';
 import { setVctTemplate, setBcoTemplate, setBevTemplate } from '@store/slices/protocolsSlice';
 import { toast } from 'react-toastify';
-import SubclaimModal from '@components/SubclaimModal/SubclaimModal';
-import ApprovePaymentSourceClaimModal from '@components/ApprovePaymentSourceClaimModal/ApprovePaymentSourceClaimModal';
 import { templateRequiresBaseClaim } from '@utils/surveyTemplate';
 import { registerSubclaimLinkage, refreshClaimStatus } from '../lib/yomaWorker/client';
 import { APPROVE_PAYMENT_SOURCE_COLLECTIONS, isApprovePaymentCollection } from '@constants/approvePayment';
@@ -54,6 +44,18 @@ import { track } from 'lib/analytics/client';
 import { AnalyticsEvents } from 'lib/analytics/events';
 
 const BASE_CLAIM_CID_FIELD = 'ixo:baseClaimCID';
+
+// The two sheets are only needed by some collections: load them on demand (preloaded as soon as
+// the form knows it needs them, see below). Rendering nothing until the chunk is in keeps them
+// from appearing half-styled; they mount exactly as before, so their focus handling is unchanged.
+const loadSubclaimModal = () => import('@components/SubclaimModal/SubclaimModal');
+const loadApprovePaymentSourceClaimModal = () =>
+  import('@components/ApprovePaymentSourceClaimModal/ApprovePaymentSourceClaimModal');
+const SubclaimModal = dynamic(loadSubclaimModal, { ssr: false, loading: () => null });
+const ApprovePaymentSourceClaimModal = dynamic(loadApprovePaymentSourceClaimModal, {
+  ssr: false,
+  loading: () => null,
+});
 
 interface CollectionFormProps {
   entityDid: string;
@@ -151,6 +153,34 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
   const collectionUrl = closeUrl ?? `/entities/${entityDid}/claimCollections/${collectionId}`;
 
   const hasDraft = !!draft && draft.surveyMode === surveyMode;
+
+  // SurveyJS code: requested on mount, in parallel with the template request in loadForm().
+  // Set exactly once, so the survey model below is built once and never replaced.
+  const [surveyLib, setSurveyLib] = useState<ClaimFormSurvey | null>(null);
+  const [surveyLibFailed, setSurveyLibFailed] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    loadClaimFormSurvey().then(
+      (lib) => {
+        if (!cancelled) setSurveyLib(lib);
+      },
+      (err) => {
+        console.error('Failed to load the claim form code:', err);
+        if (!cancelled) setSurveyLibFailed(true);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Preload the sheets as soon as the form knows it needs them.
+  useEffect(() => {
+    if (approvePaymentActive) loadApprovePaymentSourceClaimModal().catch(() => {});
+  }, [approvePaymentActive]);
+  useEffect(() => {
+    if (requiresBaseClaim) loadSubclaimModal().catch(() => {});
+  }, [requiresBaseClaim]);
 
   // Load survey CSS
   useEffect(() => {
@@ -596,7 +626,15 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
   );
 
   const survey = useMemo(() => {
-    if (!surveyTemplate || !surveyMode) return undefined;
+    if (!surveyTemplate || !surveyMode || !surveyLib) return undefined;
+    const {
+      Model,
+      themeJson,
+      configureFileQuestions,
+      createAttachUploadHandler,
+      createAttachDownloadHandler,
+      createAttachPdfPreviewHandler,
+    } = surveyLib;
     try {
       const parsed = JSON.parse(surveyTemplate);
       const templateData = parsed?.question ?? parsed;
@@ -794,7 +832,7 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
       console.error('Failed to initialize survey model:', err);
       return undefined;
     }
-  }, [surveyTemplate, surveyMode, viewClaimData]);
+  }, [surveyTemplate, surveyMode, viewClaimData, surveyLib]);
 
   // Clean up value change listener when survey is destroyed
   useEffect(() => {
@@ -926,7 +964,10 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
         }}
       >
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: 'var(--bg-primary)' }}>
-          {formLoading || approvePaymentPrefetching || approvePaymentError ? (
+          {formLoading ||
+          approvePaymentPrefetching ||
+          approvePaymentError ||
+          (!viewFallback && !formError && !surveyLib && !surveyLibFailed) ? (
             <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <div
                 style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}
@@ -1050,7 +1091,7 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
                 </button>
               </div>
             </div>
-          ) : !survey ? (
+          ) : !survey || !surveyLib ? (
             <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <div style={{ textAlign: 'center' }}>
                 <p style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '16px' }}>
@@ -1077,7 +1118,7 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
               <div style={{ flex: 1, overflow: 'auto' }}>
                 <div style={{ maxWidth: 'var(--max-width)', margin: '0 auto', width: '100%' }}>
                   {/* @ts-ignore */}
-                  <Survey model={survey} />
+                  <surveyLib.Survey model={survey} />
                 </div>
               </div>
             </>
