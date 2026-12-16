@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { prefetchSigner } from 'lib/chain/prefetchSigner';
 
 import { INJECTIVE_USDC_DENOM } from '@constants/usdc';
 import { OFFRAMP_DESTINATION } from '@constants/yellowcard';
 import { useAuth } from '@hooks/useAuth';
-import { SignBroadcastError } from 'lib/authHub/signAndBroadcast';
+import { SignBroadcastError } from 'lib/authHub/signBroadcastError';
 import {
   completeChainAddresses,
   resolvePreSellChainAddresses,
@@ -121,6 +122,8 @@ export interface WithdrawalPreview {
  * key is already in secure storage post-login).
  */
 export default function useOfframp() {
+  // This screen has a signing button: load the signer at idle, not on the first press.
+  useEffect(() => prefetchSigner(), []);
   const { address, did, onSign } = useAuth();
 
   const [stage, setStage] = useState<OfframpStage>('idle');
