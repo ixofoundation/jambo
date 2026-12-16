@@ -74,6 +74,22 @@ const nextConfig = {
       };
     }
 
+    // --- One React (perf-claim, D3) ---------------------------------------------------------
+    // survey-react-ui installs its own react + react-dom 18.3.1 next to it, so the claim form
+    // shipped a second React (about 45 kB gzip) and its questions rendered with a different
+    // React than the app. Point every import of react / react-dom (incl. subpaths such as
+    // react/jsx-runtime and react-dom/client) at the app's copy. survey-react-ui's peer range
+    // is ^16.5 || ^17 || ^18.1, so the app's 18.1.0 is supported.
+    if (!isServer) {
+      const path = require('path');
+      config.resolve.alias = {
+        ...(config.resolve.alias || {}),
+        react: path.dirname(require.resolve('react/package.json')),
+        'react-dom': path.dirname(require.resolve('react-dom/package.json')),
+      };
+    }
+    // --- end One React ------------------------------------------------------------------------
+
     return config;
   },
   typescript: {
