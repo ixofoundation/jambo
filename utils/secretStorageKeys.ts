@@ -2,6 +2,7 @@
 // when needed, which is always loaded by then (only a running client asks for keys).
 import type { deriveRecoveryKeyFromPassphrase } from 'matrix-js-sdk/lib/crypto-api/key-passphrase';
 import { loadMatrixRuntime } from 'lib/matrix/runtimeLoader';
+import { onSignOut } from 'lib/session/signOutClear';
 
 /** Key bytes exactly as the SDK produces/consumes them (`Uint8Array<ArrayBuffer>` on SDK ≥ 41). */
 type SecretStorageKeyBytes = Awaited<ReturnType<typeof deriveRecoveryKeyFromPassphrase>>;
@@ -47,6 +48,9 @@ export function clearSecretStorageKeys() {
   secretStorageKeys.clear();
   currentSecurityPhrase = null;
 }
+
+// Cleared synchronously on every sign-out (providers/auth -> lib/session/signOutClear).
+onSignOut(clearSecretStorageKeys);
 
 /** Validate a derived key against a key description's stored MAC/IV. When the
  *  description carries no `mac` we cannot validate, so accept the key (best effort). */

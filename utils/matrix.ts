@@ -265,11 +265,20 @@ async function revokeMatrixAccessToken(homeServerUrl: string, accessToken: strin
   if (!res.ok) throw new Error(`Matrix logout failed: HTTP ${res.status}`);
 }
 
-export async function logoutMatrixClient({ mxClient, baseUrl }: { mxClient?: MatrixClient; baseUrl?: string }) {
+export async function logoutMatrixClient({
+  mxClient,
+  baseUrl,
+  session,
+}: {
+  mxClient?: MatrixClient;
+  baseUrl?: string;
+  /** The session the caller captured before it cleared the saved tokens itself (sign-out). */
+  session?: { homeServerUrl?: string; accessToken?: string; cryptoDbPrefix?: string };
+}) {
   // Capture the session first: the local store is cleared before any slow step below.
-  const homeServerUrl = secret.baseUrl ?? baseUrl;
-  const accessToken = secret.accessToken;
-  const cryptoDatabasePrefix: string = secret.cryptoDbPrefix ?? LEGACY_CRYPTO_DB_PREFIX;
+  const homeServerUrl = session?.homeServerUrl ?? secret.baseUrl ?? baseUrl;
+  const accessToken = session?.accessToken ?? secret.accessToken;
+  const cryptoDatabasePrefix: string = session?.cryptoDbPrefix ?? secret.cryptoDbPrefix ?? LEGACY_CRYPTO_DB_PREFIX;
 
   // Stop every client (running or failed) so nothing in this tab holds the stores open.
   if (mxClient) await stopMatrixClient(mxClient);

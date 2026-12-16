@@ -17,7 +17,7 @@
  */
 import authConstants from '@constants/auth';
 import matrixConstants from '@constants/matrix';
-import { secureReset } from '@utils/storage';
+import { secureLoad, secureReset } from '@utils/storage';
 
 type Clear = () => void;
 
@@ -99,4 +99,27 @@ export function clearMatrixTokens(): void {
 /** Per-account caches in localStorage (deck preferences of all accounts, local currency). */
 export function clearAccountCaches(): void {
   removeLocalStorageKeys((key) => key.startsWith(DECK_PREFS_KEY_PREFIX) || key.startsWith(LOCAL_CURRENCY_KEY_PREFIX));
+}
+
+/** The saved Matrix session, as the server-side logout needs it after the tokens left storage. */
+export interface MatrixLogoutSession {
+  homeServerUrl?: string;
+  accessToken?: string;
+  cryptoDbPrefix?: string;
+}
+
+/** Read the Matrix session before clearMatrixTokens(), so the server logout can still be sent. */
+export function captureMatrixSession(): MatrixLogoutSession {
+  const read = (key: string): string | undefined => {
+    try {
+      return secureLoad(key) || undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  return {
+    homeServerUrl: read(matrixConstants.secretKey.BASE_URL),
+    accessToken: read(matrixConstants.secretKey.ACCESS_TOKEN),
+    cryptoDbPrefix: read(matrixConstants.secretKey.CRYPTO_DB_PREFIX),
+  };
 }

@@ -30,6 +30,7 @@ import { clearKycData } from '@store/slices/kycSlice';
 import {
   clearAccountCaches,
   clearAuthSecrets,
+  captureMatrixSession,
   clearMatrixTokens,
   runSignOutClears,
 } from 'lib/session/signOutClear';
@@ -68,24 +69,6 @@ export function fetchMatrixProfile() {
   }
 }
 
-/**
- * In-memory caches of modules that load on demand (deck preferences, local
- * currency, Hub credentials, refused KYC credentials). Each one that registered
- * with `onSignOut` is cleared synchronously by runSignOutClears(); this also
- * asks the module itself, without waiting: a loaded module answers at once
- * (its chunk is installed), one that never loaded holds nothing, and a chunk
- * that fails to load changes nothing, because the saved data is already gone.
- */
-function clearOnDemandModules() {
-  const quietly = (err: unknown) => console.warn('Sign-out clear of an on-demand module failed (continuing):', err);
-  import('@utils/deckPrefs').then((m) => m.clearDeckPrefsStorage(), quietly);
-  import('@utils/localCurrency').then((m) => m.clearLocalCurrencyStorage(), quietly);
-  import('@utils/kyc/hubCredentials').then((m) => m.clearHubCredentialCache(), quietly);
-  import('@utils/approvePayment').then((m) => m.clearRejectedKycCredentials(), quietly);
-}
-
-/** How long sign-out waits for the Matrix code before it clears the Matrix tokens itself. */
-const MATRIX_CHUNK_WAIT_MS = 3000;
 
 function isSessionExpired(): boolean {
   const createdAt = secureLoad(authConstants.secretKey.SESSION_CREATED_AT);
@@ -140,10 +123,10 @@ export const AuthProvider = ({ children }: HTMLAttributes<HTMLDivElement>) => {
 
   /**
    * Everything saved for the session, synchronously: never waits for a code
-   * chunk or the network (lib/session/signOutClear). `live` = this tab ran the
-   * session, so on-demand modules may hold it in memory as well.
+   * chunk or the network (lib/session/signOutClear). In-memory caches of modules
+   * that load on demand registered themselves with `onSignOut` when they loaded.
    */
-  function clearSessionData({ live }: { live: boolean }) {
+  function clearSessionData() {
     clearAuthStorage();
     // Wipe deck prefs for ALL accounts: if the next user's Matrix session fails,
     // the localStorage fallback must not surface the previous user's deck.
@@ -152,11 +135,10 @@ export const AuthProvider = ({ children }: HTMLAttributes<HTMLDivElement>) => {
     // Identity claims read from the Auth Hub, and the credentials a verifier
     // refused, are held in memory only: drop them with the session.
     runSignOutClears();
-    if (live) clearOnDemandModules();
   }
 
-  function clearAllState({ live = true }: { live?: boolean } = {}) {
-    clearSessionData({ live });
+  function clearAllState() {
+    clearSessionData();
     // Forget the PostHog person with the session (no-op until analytics is on).
     resetAnalytics();
     setIsLoggedIn(false);
@@ -186,7 +168,7 @@ export const AuthProvider = ({ children }: HTMLAttributes<HTMLDivElement>) => {
       const storedVersion = localStorage.getItem('auth_version');
       if (storedVersion !== AUTH_VERSION) {
         console.info('Auth version changed — clearing old auth state');
-        clearAllState({ live: false });
+        clearAllState();
         persistor.purge();
         localStorage.setItem('auth_version', AUTH_VERSION);
         return;
@@ -205,14 +187,14 @@ export const AuthProvider = ({ children }: HTMLAttributes<HTMLDivElement>) => {
 
       if (persistedAccount.address !== storedAddress || persistedAccount.did !== storedDid || !storedSessionMnemonic) {
         console.warn('Secure storage does not match Redux account — logging out');
-        clearAllState({ live: false });
+        clearAllState();
         return;
       }
 
       // Check session expiry
       if (isSessionExpired()) {
         console.info('Session expired — logging out');
-        clearAllState({ live: false });
+        clearAllState();
         return;
       }
 
@@ -409,33 +391,22 @@ export const AuthProvider = ({ children }: HTMLAttributes<HTMLDivElement>) => {
     // the SDK's batch time to flush before the navigation to /auth.
     track(AnalyticsEvents.UserLoggedOut);
 
-    // At once, before anything that needs a code chunk or the network: the
-    // saved secrets, the per-account caches and every in-memory cache. Only
-    // the Matrix tokens wait, for the server-side Matrix logout below.
-    clearSessionData({ live: true });
+    // The Matrix session as saved, for the server-side logout below: its
+    // tokens leave storage now, with everything else.
+    const matrixSession = captureMatrixSession();
 
-    // The Matrix code loads on demand. If it does not arrive (offline, a
-    // blocked or missing chunk) the Matrix tokens are cleared here, without it.
-    let matrixTokensCleared = false;
-    const clearMatrixTokensOnce = () => {
-      if (matrixTokensCleared) return;
-      matrixTokensCleared = true;
-      clearMatrixTokens();
-      clearSessionLock();
-    };
-    const matrixChunkTimer = setTimeout(clearMatrixTokensOnce, MATRIX_CHUNK_WAIT_MS);
+    // At once, before anything that needs a code chunk or the network: the
+    // saved secrets, the per-account caches, every in-memory cache and the
+    // Matrix tokens. Nothing of the session survives a tab closed right after
+    // pressing sign-out, or a code chunk that never arrives.
+    clearSessionData();
+    clearMatrixTokens();
+    clearSessionLock();
+
+    // Server-side Matrix logout and the local Matrix databases, with the
+    // captured session. A failure here leaves nothing saved behind.
     const matrixCleanup = import('@utils/matrix')
-      .then(
-        (matrix) => {
-          clearTimeout(matrixChunkTimer);
-          return matrix.logoutMatrixClient({ baseUrl: secret.baseUrl });
-        },
-        (err) => {
-          clearTimeout(matrixChunkTimer);
-          clearMatrixTokensOnce();
-          throw err;
-        },
-      )
+      .then((matrix) => matrix.logoutMatrixClient({ baseUrl: matrixSession.homeServerUrl, session: matrixSession }))
       .catch((err) => {
         console.warn('Matrix logout failed (continuing):', err);
       });
@@ -444,12 +415,10 @@ export const AuthProvider = ({ children }: HTMLAttributes<HTMLDivElement>) => {
     // a misbehaving promise should still not strand the user on this screen.
     const safety = new Promise<void>((resolve) => setTimeout(resolve, 8000));
     await Promise.race([matrixCleanup, safety]);
-    clearTimeout(matrixChunkTimer);
-    // logoutMatrixClient clears them itself; this covers a hung or failed step.
-    clearMatrixTokensOnce();
+    // Anything a Matrix step may have written back in the meantime.
+    clearMatrixTokens();
 
-    // The on-demand modules were already asked above.
-    clearAllState({ live: false });
+    clearAllState();
     try {
       await Promise.race([persistor.purge(), new Promise<void>((resolve) => setTimeout(resolve, 2000))]);
     } catch (err) {

@@ -17,6 +17,7 @@
 
 import { loadOfframpProfile } from '@utils/offrampProfile';
 import { loadKycPrefill } from '@utils/kycPrefill';
+import { onSignOut } from 'lib/session/signOutClear';
 
 type MxClient = Parameters<typeof loadOfframpProfile>[0];
 
@@ -214,6 +215,9 @@ export function clearLocalCurrencyStorage(): void {
   snapshot = null;
   notify();
 }
+
+// Cleared synchronously on every sign-out (providers/auth -> lib/session/signOutClear).
+onSignOut(clearLocalCurrencyStorage);
 
 // ---------------------------------------------------------------------------
 // Formatting
