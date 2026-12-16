@@ -477,6 +477,26 @@ describe('golden: signed TxRaw, session-key path (lib/authHub/signAndBroadcast)'
     record('tx.session.error.onSigned throws', { stage: err.stage, txHash: err.txHash, message: err.message });
   });
 
+  it('onSigned gets the account sequence the tx was signed with (double-claim check)', async () => {
+    const captured = stubNetwork({ gasUsed: 123_456 });
+    const seen: { hash: string; sequence?: number }[] = [];
+    const err = await signAndBroadcastWithSessionKey({
+      address: USER,
+      messages: [claimSubmitMsg()],
+      sessionMnemonic: SESSION_MNEMONIC,
+      sessionAuthenticatorId: AUTH_ID,
+      onSigned: (hash, signed) => {
+        seen.push({ hash, sequence: signed?.sequence });
+        throw new Error('stop before broadcast');
+      },
+    }).catch((e) => e);
+    expect(err.stage).toBe('not_sent');
+    expect(captured.broadcast).toHaveLength(0);
+    expect(seen).toHaveLength(1);
+    // the account's sequence on chain (stub), which the signer put into the signer info
+    expect(seen[0].sequence).toBe(SEQUENCE);
+  });
+
   it('error class identity: the SDK client and the app share one cosmjs (BroadcastTxError instanceof)', async () => {
     const stargate = await import('@cosmjs/stargate');
     expect(stargate.BroadcastTxError).toBe(BroadcastTxError);
