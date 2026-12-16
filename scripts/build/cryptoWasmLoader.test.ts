@@ -78,3 +78,35 @@ describe("crypto wasm loader", () => {
     expect(() => rewriteCryptoWasmUrl(readFileSync(indexMjs, "utf8"), indexMjs, "relative/dir")).toThrow(/absolute/);
   });
 });
+
+// Review finding 3: the package memoises the first `loadModuleAsync` promise, also a rejected one,
+// so one dropped connection during the wasm download made every later Retry fail at once.
+describe("crypto wasm loader: a failed download can be retried", () => {
+  it("clears the memo when loading fails, so the next initAsync downloads again", async () => {
+    const { code } = rewriteCryptoWasmUrl(readFileSync(indexMjs, "utf8"), indexMjs, cacheDir);
+    // The package's own initAsync, run with a stub loadModuleAsync: first download fails, then works.
+    const start = code.indexOf("let modPromise = null;");
+    const end = code.indexOf("// Re-export everything");
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const body = code
+      .slice(start, end)
+      .replace(/async function loadModuleAsync\(url\) \{[\s\S]*?\n\}\n/, "")
+      .replace("export async function initAsync(url = defaultURL)", "async function initAsync(url = 'x')");
+    let calls = 0;
+    const loadModuleAsync = async () => {
+      calls += 1;
+      if (calls === 1) throw new TypeError("Failed to fetch");
+    };
+    const initAsync = new Function("loadModuleAsync", `${body}\nreturn initAsync;`)(loadModuleAsync);
+    await expect(initAsync()).rejects.toThrow("Failed to fetch");
+    await expect(initAsync()).resolves.toBeUndefined();
+    await expect(initAsync()).resolves.toBeUndefined();
+    expect(calls).toBe(2);
+  });
+
+  it("fails loudly when the package changes its memo line", () => {
+    const source = `${WASM_URL_NEEDLE}\nexport async function initAsync(url) { await load(url); }`;
+    expect(() => rewriteCryptoWasmUrl(source, indexMjs, cacheDir)).toThrow(/memo pattern not found/);
+  });
+});
