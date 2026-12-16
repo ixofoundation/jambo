@@ -15,10 +15,10 @@
  * - Applying/claiming stays the real on-chain flow — these are taste signals.
  */
 
-import { ClientEvent } from 'matrix-js-sdk';
 import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
 
 import cons from '@constants/matrix';
+import { CLIENT_EVENT_ACCOUNT_DATA } from 'lib/matrix/sdkConstants';
 
 const KEY_PREFIX = 'yoma_deck_';
 const SKIPPED_BASE = `${KEY_PREFIX}skipped`;
@@ -300,10 +300,10 @@ const onAccountData = (event: MatrixEvent): void => {
 export async function hydrateDeckPrefsFromMatrix(client: MatrixClient): Promise<void> {
   ensureLoaded();
   try {
-    if (mxClient && mxClient !== client) mxClient.removeListener(ClientEvent.AccountData, onAccountData);
+    if (mxClient && mxClient !== client) mxClient.removeListener(CLIENT_EVENT_ACCOUNT_DATA, onAccountData);
     if (mxClient !== client) {
       mxClient = client;
-      client.on(ClientEvent.AccountData, onAccountData);
+      client.on(CLIENT_EVENT_ACCOUNT_DATA, onAccountData);
     }
     if (!flushOnHideBound && typeof window !== 'undefined') {
       flushOnHideBound = true;
@@ -357,7 +357,7 @@ export function clearDeckPrefsStorage(): void {
   }
   dirty = false;
   if (mxClient) {
-    mxClient.removeListener(ClientEvent.AccountData, onAccountData);
+    mxClient.removeListener(CLIENT_EVENT_ACCOUNT_DATA, onAccountData);
     mxClient = null;
   }
   if (typeof window !== 'undefined') {

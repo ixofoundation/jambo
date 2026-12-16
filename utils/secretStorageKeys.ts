@@ -1,5 +1,7 @@
-import { deriveRecoveryKeyFromPassphrase } from 'matrix-js-sdk/lib/crypto-api/key-passphrase';
-import { calculateKeyCheck, trimTrailingEquals } from 'matrix-js-sdk/lib/secret-storage';
+// Shell module (sign-out clears the keys): the SDK helpers are taken from the Matrix runtime chunk
+// when needed, which is always loaded by then (only a running client asks for keys).
+import type { deriveRecoveryKeyFromPassphrase } from 'matrix-js-sdk/lib/crypto-api/key-passphrase';
+import { loadMatrixRuntime } from 'lib/matrix/runtimeLoader';
 
 /** Key bytes exactly as the SDK produces/consumes them (`Uint8Array<ArrayBuffer>` on SDK ≥ 41). */
 type SecretStorageKeyBytes = Awaited<ReturnType<typeof deriveRecoveryKeyFromPassphrase>>;
@@ -51,6 +53,7 @@ export function clearSecretStorageKeys() {
 async function keyMatchesDescription(key: SecretStorageKeyBytes, info: any): Promise<boolean> {
   if (!info?.mac) return true;
   try {
+    const { calculateKeyCheck, trimTrailingEquals } = await loadMatrixRuntime();
     const { mac } = await calculateKeyCheck(key, info.iv);
     return trimTrailingEquals(info.mac) === trimTrailingEquals(mac);
   } catch (err) {
@@ -70,6 +73,7 @@ async function deriveSecretStorageKey(
     const pass = info?.passphrase;
     if (!pass?.salt || !pass?.iterations) continue;
     try {
+      const { deriveRecoveryKeyFromPassphrase } = await loadMatrixRuntime();
       const keyBytes = await deriveRecoveryKeyFromPassphrase(
         currentSecurityPhrase,
         pass.salt,

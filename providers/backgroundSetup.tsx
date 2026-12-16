@@ -1,6 +1,5 @@
 import { FC, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
-import { HttpApiEvent } from 'matrix-js-sdk';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { BackgroundSetupContext, BackgroundSetupStatus } from '@contexts/backgroundSetup';
 import { useAuth } from '@hooks/useAuth';
@@ -22,14 +21,10 @@ import {
   formatEncryptionDiagnostics,
 } from '@utils/matrixEncryptionRepair';
 import { initialiseDehydrationIfEnabled } from '@utils/dehydration';
-import {
-  fetchEncryptedMnemonicFromRoomBot,
-  fetchEncryptedMnemonicFromRoom,
-  decryptEncryptedMnemonic,
-} from '@utils/roomBotMnemonic';
 import { secret } from '@utils/secrets';
 import { secureLoad, secureReset } from '@utils/storage';
 import { activateDeckPrefs, hydrateDeckPrefsFromMatrix } from '@utils/deckPrefs';
+import { HTTP_API_EVENT_SESSION_LOGGED_OUT } from 'lib/matrix/sdkConstants';
 import { initLocalCurrency } from '@utils/localCurrency';
 import { fetchMatrixProfile } from '@providers/auth';
 import authConstants from '@constants/auth';
@@ -168,9 +163,9 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
         console.warn('Data Store session logged out by the homeserver (M_UNKNOWN_TOKEN)');
         handleSessionEnded(mxClient.getDeviceId());
       };
-      mxClient.on(HttpApiEvent.SessionLoggedOut, onSessionLoggedOut);
+      mxClient.on(HTTP_API_EVENT_SESSION_LOGGED_OUT, onSessionLoggedOut);
       detachClientRef.current = () => {
-        mxClient.removeListener(HttpApiEvent.SessionLoggedOut, onSessionLoggedOut);
+        mxClient.removeListener(HTTP_API_EVENT_SESSION_LOGGED_OUT, onSessionLoggedOut);
       };
     },
     [handleSessionEnded],
@@ -472,6 +467,9 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
     if (!address) throw new Error('Address missing');
     const sessionMnemonic = secureLoad(authConstants.secretKey.SESSION_MNEMONIC);
     const sessionAuthenticatorId = secureLoad(authConstants.secretKey.SESSION_AUTHENTICATOR_ID);
+    const { fetchEncryptedMnemonicFromRoomBot, fetchEncryptedMnemonicFromRoom } = await import(
+      '@utils/roomBotMnemonic'
+    );
 
     const roomBotUrl = process.env.NEXT_PUBLIC_MATRIX_ROOM_BOT_URL as string | undefined;
     if (roomBotUrl && sessionMnemonic && sessionAuthenticatorId) {
@@ -541,6 +539,7 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
       throw new Error('No recovery in progress');
     }
     // Throws on bad PIN — caught by PinModal's built-in 3-attempt retry loop.
+    const { decryptEncryptedMnemonic } = await import('@utils/roomBotMnemonic');
     const mnemonic = decryptEncryptedMnemonic(pending.ciphertext, pin);
 
     setPinPrompt(null);

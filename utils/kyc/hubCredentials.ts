@@ -1,4 +1,4 @@
-import { createInvocation, serializeInvocation, signerFromMnemonic, type SupportedDID } from '@ixo/ucan';
+import type { SupportedDID } from '@ixo/ucan';
 
 import authConstants from '@constants/auth';
 import { HUB_CREDENTIALS_ABILITY, IDENTITY_LEVEL1_VCT, SELF_ISSUER_DID } from '@constants/self';
@@ -126,6 +126,8 @@ export async function hubCredentialsBearer(userDid: string, path: string): Promi
   }
   const audience = await resolveHubDid();
   const now = await serverNowSeconds();
+  // Loaded on first use: this module is reachable from the app shell (sign-out clears its cache).
+  const { createInvocation, serializeInvocation, signerFromMnemonic } = await import('./hubUcan');
   try {
     // Trimmed as the hub does before deriving the on-chain key (see utils/ucanDelegation.ts).
     const { signer } = await signerFromMnemonic(String(mnemonic).trim(), userDid as SupportedDID);
