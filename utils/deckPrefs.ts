@@ -19,6 +19,7 @@ import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
 
 import cons from '@constants/matrix';
 import { CLIENT_EVENT_ACCOUNT_DATA } from 'lib/matrix/sdkConstants';
+import { cleanUrlString } from '@utils/url';
 
 const KEY_PREFIX = 'yoma_deck_';
 const SKIPPED_BASE = `${KEY_PREFIX}skipped`;
@@ -56,6 +57,10 @@ let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let flushOnHideBound = false;
 /** True once a Matrix hydration attempt has settled (applied, seeded, or failed). */
 let hydrated = false;
+/** True once the early account-data read (see `prefetchDeckPrefs`) applied a server value. */
+let earlyApplied = false;
+/** Bumped by every account switch or wipe; an early read started before it is dropped. */
+let generation = 0;
 
 const listeners = new Set<() => void>();
 
@@ -152,6 +157,7 @@ export function activateDeckPrefs(nextAddress: string | null | undefined): void 
       // best-effort
     }
   }
+  generation += 1;
   loadFromStorage();
   notify();
 }
@@ -179,8 +185,11 @@ export const isDeckTutorialDone = (): boolean => {
   return prefs.tutorialDone;
 };
 
-/** Whether Matrix hydration has settled this session (regardless of outcome). */
-export const isDeckPrefsHydrated = (): boolean => hydrated;
+/**
+ * Whether the deck can show the saved state: Matrix hydration has settled this session
+ * (regardless of outcome), or the early account-data read applied the server's value.
+ */
+export const isDeckPrefsHydrated = (): boolean => hydrated || earlyApplied;
 
 function commit(next: DeckPrefs): void {
   prefs = next;
@@ -345,6 +354,94 @@ export async function hydrateDeckPrefsFromMatrix(client: MatrixClient): Promise<
   }
 }
 
+const EARLY_READ_TIMEOUT_MS = 5000;
+
+/**
+ * Early, read-only path for a returning session: read `in.ixo.yoma.preferences` with one plain
+ * `GET /user/{userId}/account_data/{type}` using the saved Matrix tokens, so the deck does not wait
+ * for the Data Store (SDK, crypto wasm, IndexedDB, first sync) to show the saved state.
+ *
+ * - Read only: never writes to Matrix (no client is attached here; writes keep waiting for
+ *   `hydrateDeckPrefsFromMatrix`, which stays the source of truth and attaches live updates).
+ * - Same precedence as hydration: the server value wins over the local mirror, except that fresh
+ *   unsaved local choices (`dirty`) are unioned in, not reverted; they stay dirty so hydration
+ *   writes them back.
+ * - Nothing changes (today's path: wait for the Data Store) on 404 (no value yet: hydration seeds
+ *   it), any error, an answer slower than 5 s, a value that is not a valid `v1`, an account
+ *   switch or sign-out meanwhile, a saved session of another account, or when hydration already
+ *   settled.
+ * Resolves true when it applied the server's value.
+ */
+export async function prefetchDeckPrefs(opts: {
+  baseUrl: string | null | undefined;
+  accessToken: string | null | undefined;
+  /** The Matrix user of the saved tokens. */
+  userId: string | null | undefined;
+  /** The Matrix user of the signed-in account: must match `userId`. */
+  expectedUserId: string | null | undefined;
+  /** The account the deck prefs are active for: must still be active when the answer arrives. */
+  forAddress: string | null | undefined;
+}): Promise<boolean> {
+  const { baseUrl, accessToken, userId, expectedUserId, forAddress } = opts;
+  if (typeof window === 'undefined' || typeof fetch !== 'function') return false;
+  if (!baseUrl || !accessToken || !userId || !forAddress) return false;
+  const norm = (id: string | null | undefined) => (id ?? '').trim().toLowerCase();
+  if (norm(userId) !== norm(expectedUserId)) return false;
+  if (hydrated || earlyApplied) return false;
+  ensureLoaded();
+  if (address !== forAddress) return false;
+  const startedAt = generation;
+
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller?.abort();
+  }, EARLY_READ_TIMEOUT_MS);
+  let content: unknown;
+  try {
+    const url = cleanUrlString(
+      `${baseUrl}/_matrix/client/v3/user/${encodeURIComponent(userId)}/account_data/${encodeURIComponent(
+        cons.IN_IXO_YOMA_PREFERENCES,
+      )}`,
+    );
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: controller?.signal,
+    });
+    if (!res.ok) return false; // 404: no value yet; 401/403/5xx: let the Data Store handle it
+    content = await res.json();
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+  if (timedOut) return false;
+  // Signed out, switched account, or hydration got there first: drop the answer.
+  if (generation !== startedAt || address !== forAddress || hydrated || earlyApplied) return false;
+
+  const remote = sanitizeRemote((content as { v1?: unknown } | null)?.v1);
+  if (!remote) return false;
+
+  if (dirty) {
+    const saved = Array.from(new Set([...remote.saved, ...prefs.saved]));
+    const savedSet = new Set(saved);
+    prefs = {
+      saved,
+      skipped: Array.from(new Set([...remote.skipped, ...prefs.skipped])).filter((x) => !savedSet.has(x)),
+      tutorialDone: remote.tutorialDone || prefs.tutorialDone,
+    };
+    mirrorToStorage();
+  } else if (!samePrefs(prefs, remote)) {
+    prefs = remote;
+    mirrorToStorage();
+  }
+  earlyApplied = true;
+  notify();
+  return true;
+}
+
 /**
  * Logout wipe: remove every deck key (all accounts + legacy) so the next login
  * on this browser can never see the previous user's deck — even if their
@@ -376,5 +473,7 @@ export function clearDeckPrefsStorage(): void {
   prefs = EMPTY;
   loaded = false;
   hydrated = false;
+  earlyApplied = false;
+  generation += 1;
   notify();
 }
