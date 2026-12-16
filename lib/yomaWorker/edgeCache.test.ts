@@ -1,6 +1,13 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { EDGE_CACHE_HEADERS, NO_STORE_HEADERS, cacheHeadersFor, forwardedQuery, isCacheableRequest } from './edgeCache';
+import {
+  EDGE_CACHE_HEADERS,
+  NO_STORE_HEADERS,
+  cacheHeadersFor,
+  forwardedQuery,
+  isCacheableAnswer,
+  isCacheableRequest,
+} from './edgeCache';
 
 const WORKER = 'https://jambo-worker.test';
 const DID = 'did:ixo:entity:abc';
@@ -39,6 +46,12 @@ function mockRes() {
     },
     setHeader(k: string, v: string) {
       headers[k.toLowerCase()] = v;
+    },
+    getHeaderNames() {
+      return Object.keys(headers);
+    },
+    removeHeader(k: string) {
+      delete headers[k.toLowerCase()];
     },
     end(b: unknown) {
       res.body = b;
@@ -156,22 +169,146 @@ describe('worker proxy edge cache', () => {
     expect(isCacheableRequest(base)).toBe(true);
     expect(isCacheableRequest({ ...base, method: undefined })).toBe(false);
     expect(isCacheableRequest({ ...base, headers: { authorization: '' } })).toBe(false);
-    expect(cacheHeadersFor(base, 200, false)).toEqual(EDGE_CACHE_HEADERS);
-    expect(cacheHeadersFor(base, 404, false)).toEqual(NO_STORE_HEADERS);
+    expect(cacheHeadersFor(base, 200, new Headers())).toEqual(EDGE_CACHE_HEADERS);
+    expect(cacheHeadersFor(base, 404, new Headers())).toEqual(NO_STORE_HEADERS);
     expect(forwardedQuery('')).toBe('');
     expect(forwardedQuery('_fresh=1')).toBe('');
     expect(forwardedQuery('x=%2F')).toBe('x=%2F');
   });
 });
 
+describe('cache poisoning guards', () => {
+  const sentHeaders = (i: number) => {
+    const h = upstreamCalls[i].init.headers as Headers;
+    const out: Record<string, string> = {};
+    h.forEach((v, k) => (out[k] = v));
+    return out;
+  };
+
+  it('a cacheable request forwards only the fixed header set, nothing from the caller', async () => {
+    const res = await run('GET', '/api/yomaWorker/v1/entities', {
+      'x-forwarded-host': 'evil.example',
+      'x-forwarded-for': '1.2.3.4',
+      origin: 'https://evil.example',
+      'accept-language': 'xx',
+      accept: 'text/html',
+      'x-unknown-thing': 'boom',
+      'user-agent': 'poison',
+    });
+    expectCached(res);
+    expect(sentHeaders(0)).toEqual({ accept: 'application/json' });
+  });
+
+  it('a non-cacheable request keeps today\'s forwarding', async () => {
+    const res = await run('GET', '/api/yomaWorker/v1/admins/me', {
+      authorization: 'Bearer t',
+      origin: 'https://jambo.test',
+      'x-unknown-thing': 'kept',
+    });
+    expectNotCached(res);
+    expect(sentHeaders(0)).toMatchObject({ authorization: 'Bearer t', origin: 'https://jambo.test', 'x-unknown-thing': 'kept' });
+  });
+
+  it('any identity header makes a public read non-cacheable (and it is forwarded as before)', async () => {
+    for (const h of ['authorization', 'Authorization', 'proxy-authorization', 'cookie', 'x-api-key', 'x-auth-token', 'x-access-token', 'x-matrix-token', 'x-did', 'x-admin']) {
+      upstreamCalls = [];
+      const res = await run('GET', '/api/yomaWorker/v1/entities', { [h]: 'v' });
+      expectNotCached(res);
+      expect(sentHeaders(0)[h.toLowerCase()]).toBe('v');
+    }
+  });
+
+  it('upstream set-cookie, Vary other than accept-encoding, private or no-store are never cached', async () => {
+    const cases: Array<[Record<string, string>, boolean]> = [
+      [{ 'set-cookie': 'a=b' }, false],
+      [{ vary: 'Origin' }, false],
+      [{ vary: 'accept-encoding, Authorization' }, false],
+      [{ vary: '*' }, false],
+      [{ 'cache-control': 'private, max-age=60' }, false],
+      [{ 'cache-control': 'no-store' }, false],
+      [{ 'cache-control': 'public,no-store' }, false],
+      [{ vary: 'Accept-Encoding' }, true],
+      [{ 'cache-control': 'public, max-age=30' }, true],
+      [{}, true],
+    ];
+    for (const [headers, cacheable] of cases) {
+      expect(isCacheableAnswer(200, new Headers(headers))).toBe(cacheable);
+      upstream = () => new Response('{"data":{}}', { status: 200, headers });
+      const res = await run('GET', '/api/yomaWorker/v1/entities');
+      if (cacheable) expectCached(res);
+      else expectNotCached(res);
+    }
+  });
+
+  it('only the exact paths are cached; other shapes pass through uncached', async () => {
+    for (const url of [
+      '/api/yomaWorker/v1/entities?x=1',
+      '/api/yomaWorker/v1/entities?_fresh=1',
+      '/api/yomaWorker/v1/collections/not-a-did',
+      `/api/yomaWorker/v1/collections/${encodeURIComponent('did:ixo:entity:a/../b')}`,
+      `/api/yomaWorker/v1/collections/${encodeURIComponent(DID)}?x=1`,
+      '/api/yomaWorker/v1/collections',
+      '/api/yomaWorker/v2/entities',
+      '/api/yomaWorker/V1/entities',
+    ]) {
+      expectNotCached(await run('GET', url));
+    }
+  });
+
+  it('CORS headers of a cached answer do not depend on the caller\'s origin', async () => {
+    // A worker that reflects Origin, as many CORS setups do.
+    upstream = () => {
+      const seen = (upstreamCalls[upstreamCalls.length - 1].init.headers as Headers).get('origin');
+      const h: Record<string, string> = { 'content-type': 'application/json' };
+      if (seen) {
+        h['access-control-allow-origin'] = seen;
+        h['access-control-allow-credentials'] = 'true';
+      } else {
+        h['access-control-allow-origin'] = '*';
+      }
+      return new Response('{"data":{"entities":[]}}', { status: 200, headers: h });
+    };
+    const a = await run('GET', '/api/yomaWorker/v1/entities', { origin: 'https://evil.example' });
+    const b = await run('GET', '/api/yomaWorker/v1/entities', { origin: 'https://other.example' });
+    const c = await run('GET', '/api/yomaWorker/v1/entities');
+    for (const r of [a, b, c]) {
+      expectCached(r);
+      expect(Object.keys(r.headers).filter((k) => k.startsWith('access-control-'))).toEqual([]);
+      expect(r.headers.vary).toBeUndefined();
+    }
+    expect(a.headers).toEqual(b.headers);
+    expect(b.headers).toEqual(c.headers);
+  });
+});
+
 describe('client bypasses the edge copy after its own write', () => {
+  it('retries a refused cookie-less public read once with cookies', async () => {
+    vi.resetModules();
+    const seen: Array<RequestCredentials | undefined> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        seen.push(init?.credentials);
+        return seen.length === 1
+          ? new Response('{}', { status: 401 })
+          : new Response(JSON.stringify({ data: { entities: ['x'] } }), { status: 200 });
+      }),
+    );
+    const client = await import('./client');
+    const r = await client.listWhitelistedEntities();
+    expect(r).toEqual({ ok: true, data: { entities: ['x'] } });
+    expect(seen).toEqual(['omit', undefined]);
+  });
+
   it('adds the marker to public reads after a write, not before', async () => {
     vi.resetModules();
     const urls: string[] = [];
+    const creds: Array<RequestCredentials | undefined> = [];
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (url: string) => {
+      vi.fn(async (url: string, init?: RequestInit) => {
         urls.push(url);
+        creds.push(init?.credentials);
         return new Response(JSON.stringify({ data: { entities: [] } }), { status: 200 });
       }),
     );
@@ -188,5 +325,7 @@ describe('client bypasses the edge copy after its own write', () => {
       '/api/yomaWorker/v1/entities?_fresh=1',
       `/api/yomaWorker/v1/collections/${encodeURIComponent(DID)}?_fresh=1`,
     ]);
+    // Public reads go without cookies (cacheable); the admin write keeps them.
+    expect(creds).toEqual(['omit', 'omit', undefined, 'omit', 'omit']);
   });
 });

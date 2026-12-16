@@ -25,6 +25,19 @@ function publicReadPath(path: string): string {
   return Date.now() < bypassEdgeCacheUntil ? `${path}?${FRESH_PARAM}=1` : path;
 }
 
+/**
+ * A public, CDN-cacheable read. Sent without cookies: the proxy never caches a
+ * request that carries a cookie (or any identity header). If that is refused
+ * (401/403, e.g. a preview deployment behind Vercel Authentication, which
+ * needs its cookie), it is asked once more with cookies, uncached, as before.
+ */
+async function publicRead<T>(path: string): Promise<WorkerResult<T>> {
+  const target = publicReadPath(path);
+  const res = await safeFetch<T>(target, { credentials: 'omit' });
+  if (!res.ok && (res.status === 401 || res.status === 403)) return safeFetch<T>(target);
+  return res;
+}
+
 async function safeFetch<T>(path: string, init?: RequestInit): Promise<WorkerResult<T>> {
   if (!IS_JAMBO_WORKER_ENABLED) return { ok: false, reason: 'disabled' };
   // Any write (even one that fails) may have changed what the cached reads show.
@@ -76,7 +89,7 @@ export async function checkIsAdmin(accessToken: string | null | undefined): Prom
 
 /** Public read of the entity whitelist (the DIDs allowed to appear in the app). */
 export function listWhitelistedEntities(): Promise<WorkerResult<{ entities: string[] }>> {
-  return safeFetch<{ entities: string[] }>(publicReadPath('/v1/entities'));
+  return publicRead<{ entities: string[] }>('/v1/entities');
 }
 
 /**
@@ -109,9 +122,7 @@ export function removeWhitelistedEntity(
 export function getCollectionBlacklist(
   entityDid: string,
 ): Promise<WorkerResult<{ entityDid: string; blacklist: string[] }>> {
-  return safeFetch<{ entityDid: string; blacklist: string[] }>(
-    publicReadPath(`/v1/collections/${encodeURIComponent(entityDid)}`),
-  );
+  return publicRead<{ entityDid: string; blacklist: string[] }>(`/v1/collections/${encodeURIComponent(entityDid)}`);
 }
 
 /** Blacklists a claim collection for an entity. Admin-only (matrix access token). */

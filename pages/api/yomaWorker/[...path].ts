@@ -1,6 +1,14 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 
-import { CACHE_HEADER_NAMES, cacheHeadersFor, forwardedQuery, NO_STORE_HEADERS } from 'lib/yomaWorker/edgeCache';
+import {
+  CACHE_HEADER_NAMES,
+  CACHEABLE_UPSTREAM_HEADERS,
+  cacheHeadersFor,
+  forwardedQuery,
+  isCacheableRequest,
+  isDroppedFromCachedAnswer,
+  NO_STORE_HEADERS,
+} from 'lib/yomaWorker/edgeCache';
 
 const JAMBO_WORKER_URL = (process.env.NEXT_PUBLIC_JAMBO_WORKER_URL || '').trim().replace(/\/+$/, '');
 
@@ -33,11 +41,18 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   // encoded "/" (or similar) can't address a different upstream route.
   const targetUrl = `${JAMBO_WORKER_URL}/${pathParts.map(encodeURIComponent).join('/')}${qs}`;
 
+  // A cacheable answer is shared by everybody, so its request carries a fixed
+  // header set and nothing from the caller; other requests forward as before.
+  const cacheable = isCacheableRequest(cacheInfo);
   const headers = new Headers();
-  for (const [k, v] of Object.entries(req.headers)) {
-    if (!v) continue;
-    if (HOP_BY_HOP_REQ.has(k.toLowerCase())) continue;
-    headers.set(k, Array.isArray(v) ? v.join(', ') : v);
+  if (cacheable) {
+    for (const [k, v] of Object.entries(CACHEABLE_UPSTREAM_HEADERS)) headers.set(k, v);
+  } else {
+    for (const [k, v] of Object.entries(req.headers)) {
+      if (!v) continue;
+      if (HOP_BY_HOP_REQ.has(k.toLowerCase())) continue;
+      headers.set(k, Array.isArray(v) ? v.join(', ') : v);
+    }
   }
 
   try {
@@ -55,8 +70,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       res.setHeader(k, v);
     });
     // Only public whitelist/blacklist reads may sit on the CDN (lib/yomaWorker/edgeCache).
-    const hasSetCookie = upstream.headers.has('set-cookie');
-    for (const [k, v] of Object.entries(cacheHeadersFor(cacheInfo, upstream.status, hasSetCookie))) res.setHeader(k, v);
+    const cacheHeaders = cacheHeadersFor(cacheInfo, upstream.status, upstream.headers);
+    if (cacheHeaders['vercel-cdn-cache-control']) {
+      for (const name of res.getHeaderNames()) if (isDroppedFromCachedAnswer(name)) res.removeHeader(name);
+    }
+    for (const [k, v] of Object.entries(cacheHeaders)) res.setHeader(k, v);
 
     const buf = Buffer.from(await upstream.arrayBuffer());
     res.end(buf);
