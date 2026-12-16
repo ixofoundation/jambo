@@ -46,7 +46,6 @@ import {
   registerUsdcUpgrade,
 } from 'lib/yellowcard/offrampClient';
 import { lookupIxoTx } from '@utils/ixoTxLookup';
-import { mintOfframpBearer } from '@utils/ucanYellowcard';
 import { type UsdcBalances, getWalletBalances } from '@utils/usdcBalance';
 
 /** Browser storage, or null where it is unavailable (SSR, blocked site data). */
@@ -420,6 +419,8 @@ export default function useUsdcUpgrade(params: { balances: UsdcBalances | null; 
 
   const mintBearer = useCallback(async () => {
     if (!did) throw new Error('Not signed in');
+    // The UCAN code loads on use (only when an upgrade is registered or checked).
+    const { mintOfframpBearer } = await import('@utils/ucanYellowcard');
     return mintOfframpBearer(did);
   }, [did]);
   useEffect(() => {
