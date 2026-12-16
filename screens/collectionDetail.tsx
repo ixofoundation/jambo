@@ -76,6 +76,8 @@ export default function CollectionDetail({ entityDid, collectionId }: Collection
   }
 
   const cancelledRef = useRef(false);
+  /** A grant check is running; it schedules the next one itself. */
+  const authzInFlightRef = useRef(false);
 
   useEffect(() => {
     cancelledRef.current = false;
@@ -92,7 +94,31 @@ export default function CollectionDetail({ entityDid, collectionId }: Collection
     };
   }, [address, collectionId]);
 
+  // The grant poll runs every 5 s only while the page is visible: hidden, the next check is
+  // dropped; visible again or focused, one check runs at once and the 5 s poll resumes.
+  useEffect(() => {
+    if (!address || !claimCollectionIdRef.current) return;
+    function resume() {
+      if (document.hidden || cancelledRef.current || authzInFlightRef.current) return;
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
+      checkAuthz();
+    }
+    function onVisibilityChange() {
+      if (!document.hidden) return resume();
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', resume);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', resume);
+    };
+  }, [address, collectionId]);
+
   async function checkAuthz() {
+    authzInFlightRef.current = true;
     try {
       const col = await fetchCollectionByCollectionId(claimCollectionIdRef.current);
       if (cancelledRef.current) return;
@@ -131,9 +157,10 @@ export default function CollectionDetail({ entityDid, collectionId }: Collection
     } catch {
       // silent fail
     } finally {
+      authzInFlightRef.current = false;
       if (!cancelledRef.current) {
         setAuthzLoading(false);
-        timeoutRef.current = setTimeout(checkAuthz, 5000);
+        if (!document.hidden) timeoutRef.current = setTimeout(checkAuthz, 5000);
       }
     }
   }
