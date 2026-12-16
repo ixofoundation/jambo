@@ -76,7 +76,7 @@ describe('gqlQuery transport', () => {
     expect(calls.map((c) => c.init.method)).toEqual(['POST']);
   });
 
-  it('falls back to POST when GET throws (network, CORS, redirect) and keeps trying GET later', async () => {
+  it('falls back to POST when GET throws (network, CORS, redirect); POST working means GET is off for the session', async () => {
     answers.push(() => {
       throw new TypeError('Failed to fetch');
     });
@@ -88,7 +88,20 @@ describe('gqlQuery transport', () => {
 
     answers.push(() => json({ data: { a: 2 } }));
     await gqlQuery(BASE, 'query { a }');
-    expect(calls[2].init.method).toBe('GET');
+    expect(calls[2].init.method).toBe('POST');
+  });
+
+  it('when GET and POST both fail (offline), GET is tried again next time', async () => {
+    answers.push(() => {
+      throw new TypeError('offline');
+    });
+    answers.push(() => {
+      throw new TypeError('offline');
+    });
+    answers.push(() => json({ data: {} }));
+    await gqlQuery(BASE, 'query { a }');
+    await gqlQuery(BASE, 'query { a }');
+    expect(calls.map((c) => c.init.method)).toEqual(['GET', 'POST', 'GET']);
   });
 
   it('a 5xx on GET falls back to POST for that call only', async () => {
