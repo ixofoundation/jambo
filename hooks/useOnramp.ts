@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 
 import { useAuth } from '@hooks/useAuth';
+import { withReloadHeld } from 'lib/chunkRecovery';
 import {
   type OfframpCustomer,
   type OnrampQuoteResult,
@@ -83,40 +84,42 @@ export default function useOnramp() {
    *  instructions (bank account + reference / payment link / momo prompt) and
    *  the EXACT USDC the user will receive — shown before they pay anything. */
   const deposit = useCallback(
-    async (params: DepositParams): Promise<OnrampTransaction> => {
-      if (!address) throw new Error('Wallet address not available');
-      setError(null);
-      setErrorDetails(null);
-      try {
-        setStage('authorizing');
-        const bearer = await mintBearer();
-        setStage('creating');
-        const created = await createOnramp(
-          {
-            localAmount: params.localAmount,
-            currency: params.currency,
-            country: params.country,
-            channelType: params.channelType,
-            ixoAddress: address,
-            source: params.source,
-            customer: params.customer,
-            returnUrl: params.returnUrl,
-            // Only when we actually hold one — never an empty string.
-            ...(params.kycCredential ? { kycCredential: params.kycCredential } : {}),
-          },
-          bearer,
-        );
-        setActive(created.transaction);
-        setStage('submitted');
-        await refreshTransactions().catch(() => undefined);
-        return created.transaction;
-      } catch (err) {
-        setStage('error');
-        setError(err instanceof Error ? err.message : 'Deposit failed');
-        setErrorDetails(rampApiErrorDetails(err));
-        throw err;
-      }
-    },
+    async (params: DepositParams): Promise<OnrampTransaction> =>
+      // A payment order in flight: a failed code download shows the notice, never a reload.
+      withReloadHeld(async () => {
+        if (!address) throw new Error('Wallet address not available');
+        setError(null);
+        setErrorDetails(null);
+        try {
+          setStage('authorizing');
+          const bearer = await mintBearer();
+          setStage('creating');
+          const created = await createOnramp(
+            {
+              localAmount: params.localAmount,
+              currency: params.currency,
+              country: params.country,
+              channelType: params.channelType,
+              ixoAddress: address,
+              source: params.source,
+              customer: params.customer,
+              returnUrl: params.returnUrl,
+              // Only when we actually hold one — never an empty string.
+              ...(params.kycCredential ? { kycCredential: params.kycCredential } : {}),
+            },
+            bearer,
+          );
+          setActive(created.transaction);
+          setStage('submitted');
+          await refreshTransactions().catch(() => undefined);
+          return created.transaction;
+        } catch (err) {
+          setStage('error');
+          setError(err instanceof Error ? err.message : 'Deposit failed');
+          setErrorDetails(rampApiErrorDetails(err));
+          throw err;
+        }
+      }),
     [address, mintBearer, refreshTransactions],
   );
 
