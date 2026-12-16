@@ -738,6 +738,8 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
                   {
                     typeUrl: '/ixo.claims.v1beta1.MsgSubmitClaim',
                     value: ixo.claims.v1beta1.MsgSubmitClaim.encode({
+                      // SDK 3.x field; encode() needs it set, '' is not written (same bytes).
+                      memberAddress: '',
                       adminAddress: col.admin as string,
                       agentAddress: address,
                       agentDid: did,
