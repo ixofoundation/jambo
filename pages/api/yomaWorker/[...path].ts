@@ -1,5 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 
+import { CACHE_HEADER_NAMES, cacheHeadersFor, forwardedQuery, NO_STORE_HEADERS } from 'lib/yomaWorker/edgeCache';
+
 const JAMBO_WORKER_URL = (process.env.NEXT_PUBLIC_JAMBO_WORKER_URL || '').trim().replace(/\/+$/, '');
 
 export const config = {
@@ -18,11 +20,15 @@ async function readBody(req: NextApiRequest): Promise<Buffer | undefined> {
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (!JAMBO_WORKER_URL) {
+    res.setHeader('cache-control', NO_STORE_HEADERS['cache-control']);
     return res.status(500).json({ error: 'Jambo worker not configured (NEXT_PUBLIC_JAMBO_WORKER_URL missing)' });
   }
 
   const pathParts = (req.query.path as string[] | undefined) ?? [];
-  const qs = req.url?.includes('?') ? '?' + req.url.split('?')[1] : '';
+  const rawQuery = req.url?.includes('?') ? req.url.split('?')[1] : '';
+  const fwdQuery = forwardedQuery(rawQuery);
+  const qs = fwdQuery ? '?' + fwdQuery : '';
+  const cacheInfo = { method: req.method, pathParts, query: rawQuery, headers: req.headers };
   // Next decodes the catch-all segments; re-encode so a segment containing an
   // encoded "/" (or similar) can't address a different upstream route.
   const targetUrl = `${JAMBO_WORKER_URL}/${pathParts.map(encodeURIComponent).join('/')}${qs}`;
@@ -45,14 +51,19 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     res.status(upstream.status);
     upstream.headers.forEach((v, k) => {
       if (HOP_BY_HOP_RES.has(k.toLowerCase())) return;
+      if (CACHE_HEADER_NAMES.has(k.toLowerCase())) return;
       res.setHeader(k, v);
     });
+    // Only public whitelist/blacklist reads may sit on the CDN (lib/yomaWorker/edgeCache).
+    const hasSetCookie = upstream.headers.has('set-cookie');
+    for (const [k, v] of Object.entries(cacheHeadersFor(cacheInfo, upstream.status, hasSetCookie))) res.setHeader(k, v);
 
     const buf = Buffer.from(await upstream.arrayBuffer());
     res.end(buf);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error('[yomaWorker-proxy] error proxying', req.method, targetUrl, '-', message);
+    for (const [k, v] of Object.entries(NO_STORE_HEADERS)) res.setHeader(k, v);
     res.status(502).json({ error: `Jambo worker proxy error: ${message}` });
   }
 }
