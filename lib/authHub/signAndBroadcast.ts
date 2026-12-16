@@ -37,7 +37,8 @@ type SignAndBroadcastParams = {
    * then never leave a broadcast transfer unknown. If it throws, nothing is
    * broadcast.
    */
-  onSigned?: (txHash: string) => void | Promise<void>;
+  /** Called with the hash, and the account sequence the tx was signed with, before broadcast. */
+  onSigned?: (txHash: string, signed?: { sequence: number }) => void | Promise<void>;
 };
 
 export { SignBroadcastError, type BroadcastStage } from './signBroadcastError';
@@ -217,7 +218,7 @@ export async function signAndBroadcastWithSessionKey({
     );
     txBytes = TxRaw.encode(txRaw).finish();
     txHash = await txHashOf(txBytes);
-    if (onSigned) await onSigned(txHash);
+    if (onSigned) await onSigned(txHash, { sequence });
   } catch (err) {
     throw new SignBroadcastError('not_sent', txHash, err);
   }
