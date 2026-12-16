@@ -34,7 +34,7 @@ import { secureLoad } from '@utils/storage';
 import authConstants from '@constants/auth';
 import { CLAIM_VIEW_MESSAGES, claimViewFallback, type ClaimViewFallback } from '@utils/claimViewError';
 import { withMatrixOpenIdRetry } from '@utils/matrix';
-import { deriveEd25519KeyPairFromMnemonic, createVeramoAgent, signClaimCredential } from '@utils/veramo';
+import { deriveEd25519KeyPairFromMnemonic } from '@utils/veramo';
 import { hasEd25519VerificationMethod, buildAddEd25519VerificationMsg } from '@utils/did';
 import { ensureEd25519VerificationMethod } from '@utils/ensureSigningKey';
 import base58 from 'bs58';
@@ -708,8 +708,8 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
               await onSign([addVmMsg]);
             }
 
-            const agent = await createVeramoAgent(keyPair, did);
-            const signedVC = await signClaimCredential(agent, did, sender.data);
+            const { signClaimCredential } = await import('@utils/claimSigner');
+            const signedVC = await signClaimCredential(keyPair, did, sender.data);
 
             setSubmitting({ active: true, label: 'Uploading claim...' });
             const client = getClaimBotClient();
