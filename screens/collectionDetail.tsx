@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/router';
 import { GrantAuthorization } from '@ixo/impactxclient-sdk/types/codegen/cosmos/authz/v1beta1/authz';
 import { createChainQueryClient, decodeClaimAuthorization } from 'lib/chain/query';
+import { prefetchClaimFormSurvey } from './collectionFormSurveyLoader';
 import { createMatrixBidBotClient } from '@ixo/matrixclient-sdk';
 
 import { fetchCollectionByCollectionId, fetchClaimsByCollectionId } from '@utils/claims';
@@ -246,6 +247,13 @@ export default function CollectionDetail({ entityDid, collectionId }: Collection
   const contributorBarVisible = activeTab === 'contributor' && (showNewClaimButton || showApplySaButton);
   const showBottomBar = contributorBarVisible;
   const stackedContributorButtons = activeTab === 'contributor' && showNewClaimButton && showApplySaButton;
+
+  // Both buttons open the claim form, which runs on SurveyJS: start that download as soon as
+  // one of them shows, so the form does not wait for it (perf-claim D4).
+  const formButtonShown = showNewClaimButton || showApplySaButton;
+  useEffect(() => {
+    if (formButtonShown) prefetchClaimFormSurvey();
+  }, [formButtonShown]);
 
   // Default tab based on user roles
   useEffect(() => {
