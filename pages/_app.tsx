@@ -13,12 +13,14 @@ import { AuthProvider } from '@providers/auth';
 import { BackgroundSetupProvider } from '@providers/backgroundSetup';
 import { YomaLinkProvider } from '@providers/yomaLink';
 import { ToastContainer } from '@components/Toast/Toast';
+import ChunkErrorNotice from '@components/Toast/ChunkErrorNotice';
 import EmailNotificationPrompt from '@components/EmailNotifier/EmailNotificationPrompt';
 import Dock from '@components/Dock/Dock';
 import AnalyticsConsentBanner from '@components/Analytics/AnalyticsConsentBanner';
 import AnalyticsIdentitySync from '@components/Analytics/AnalyticsIdentitySync';
 import { initAnalytics } from 'lib/analytics/client';
 import { captureLandingCampaign } from 'lib/analytics/campaign';
+import { installChunkRecovery } from 'lib/chunkRecovery';
 
 // Before anything can redirect: the auth guard replaces a logged-out visit
 // with /auth, dropping the partner link's utm_* tags. Local only — nothing is
@@ -27,6 +29,9 @@ captureLandingCampaign();
 // No-op on the server, off-mainnet, and until the user has accepted the
 // consent banner (accepting calls initAnalytics() again). See lib/analytics.
 initAnalytics();
+// Code that loads on demand: retry a failed download once, then reload once
+// per build when that is safe, else show ChunkErrorNotice. See lib/chunkRecovery.
+installChunkRecovery();
 
 function MyApp({ Component, pageProps }: AppProps) {
   return (
@@ -41,6 +46,7 @@ function MyApp({ Component, pageProps }: AppProps) {
               <EmailNotificationPrompt />
               <AnalyticsConsentBanner />
               <ToastContainer />
+              <ChunkErrorNotice />
             </YomaLinkProvider>
           </BackgroundSetupProvider>
         </AuthProvider>
