@@ -13,6 +13,12 @@ const { checkStripped, stripWasm } = require("./wasm-strip");
 
 const WASM_URL_NEEDLE = 'new URL("./pkg/matrix_sdk_crypto_wasm_bg.wasm", import.meta.url)';
 const WASM_FILE = "matrix_sdk_crypto_wasm_bg.wasm";
+// The package keeps the first load promise, also a rejected one: one dropped connection during
+// the 1.5 MB download would make every later Retry / "Use here" fail at once until a reload.
+// Forget a failed load, so the next initAsync downloads again.
+const MEMO_NEEDLE = "if (!modPromise) modPromise = loadModuleAsync(url);";
+const MEMO_REPLACEMENT =
+  "if (!modPromise) modPromise = loadModuleAsync(url).catch((err) => { modPromise = null; throw err; });";
 
 function writeAtomically(file, bytes) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -49,7 +55,13 @@ function rewriteCryptoWasmUrl(source, resourcePath, cacheDir) {
   const strippedWasm = strippedWasmFor(originalWasm, cacheDir);
   let relative = path.relative(path.dirname(resourcePath), strippedWasm).split(path.sep).join("/");
   if (!relative.startsWith(".")) relative = `./${relative}`;
-  return { code: source.replace(WASM_URL_NEEDLE, `new URL(${JSON.stringify(relative)}, import.meta.url)`), originalWasm, strippedWasm };
+  if (!source.includes(MEMO_NEEDLE)) {
+    throw new Error(`crypto-wasm-loader: initAsync memo pattern not found in ${resourcePath} (package changed?)`);
+  }
+  const code = source
+    .replace(WASM_URL_NEEDLE, `new URL(${JSON.stringify(relative)}, import.meta.url)`)
+    .replace(MEMO_NEEDLE, MEMO_REPLACEMENT);
+  return { code, originalWasm, strippedWasm };
 }
 
 module.exports = function cryptoWasmLoader(source) {
@@ -61,3 +73,4 @@ module.exports = function cryptoWasmLoader(source) {
 
 module.exports.rewriteCryptoWasmUrl = rewriteCryptoWasmUrl;
 module.exports.WASM_URL_NEEDLE = WASM_URL_NEEDLE;
+module.exports.MEMO_NEEDLE = MEMO_NEEDLE;
