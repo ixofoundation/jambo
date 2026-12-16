@@ -49,6 +49,8 @@ export function runSignOutClears(): void {
 export const DECK_PREFS_KEY_PREFIX = 'yoma_deck_';
 /** localStorage prefix of the local-currency cache (utils/localCurrency CACHE_PREFIX). */
 export const LOCAL_CURRENCY_KEY_PREFIX = 'yoma_local_currency:';
+/** localStorage prefix of the claim form's pending submissions (utils/claimSubmission KEY_PREFIX). */
+export const CLAIM_PENDING_KEY_PREFIX = 'jambo_claim_pending:';
 
 /** The Matrix secrets `utils/matrix` clearLocalStore resets (same list, same order). */
 export const MATRIX_TOKEN_KEYS: readonly string[] = [
@@ -96,9 +98,14 @@ export function clearMatrixTokens(): void {
   removeLocalStorageKeys((key) => key.startsWith('mx_') || key.startsWith('matrix-js-sdk'));
 }
 
-/** Per-account caches in localStorage (deck preferences of all accounts, local currency). */
+/** Per-account caches in localStorage (deck preferences of all accounts, local currency, pending claims). */
 export function clearAccountCaches(): void {
-  removeLocalStorageKeys((key) => key.startsWith(DECK_PREFS_KEY_PREFIX) || key.startsWith(LOCAL_CURRENCY_KEY_PREFIX));
+  removeLocalStorageKeys(
+    (key) =>
+      key.startsWith(DECK_PREFS_KEY_PREFIX) ||
+      key.startsWith(LOCAL_CURRENCY_KEY_PREFIX) ||
+      key.startsWith(CLAIM_PENDING_KEY_PREFIX),
+  );
 }
 
 /** The saved Matrix session, as the server-side logout needs it after the tokens left storage. */
