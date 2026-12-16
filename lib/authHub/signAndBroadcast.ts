@@ -1,7 +1,8 @@
 import { pubkeyType } from '@cosmjs/amino';
 import { DirectSecp256k1HdWallet, encodePubkey, makeAuthInfoBytes } from '@cosmjs/proto-signing';
 import { toBase64, toHex } from '@cosmjs/encoding';
-import { cosmos, createSigningClient, createQueryClient, createRegistry, ixo } from '@ixo/impactxclient-sdk';
+import { cosmos, createRegistry, ixo } from '@ixo/impactxclient-sdk';
+import { createQueryClient, createSigningClient } from 'lib/chain/sdkNetwork';
 import { assertIsDeliverTxSuccess, BroadcastTxError, DeliverTxResponse, GasPrice, StdFee } from '@cosmjs/stargate';
 import Long from 'long';
 
