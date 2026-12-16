@@ -25,9 +25,11 @@
 import { sha256 } from '@noble/hashes/sha2';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils';
 import { QueryClaimRequest, QueryClaimResponse } from '@ixo/impactxclient-sdk/codegen/ixo/claims/v1beta1/query';
+import { QueryAccountRequest, QueryAccountResponse } from '@ixo/impactxclient-sdk/codegen/cosmos/auth/v1beta1/query';
+import { BaseAccount } from '@ixo/impactxclient-sdk/codegen/cosmos/auth/v1beta1/auth';
+import { fromBase64, toHex } from '@cosmjs/encoding';
 
 import { CHAIN_ID, CHAIN_RPC_URL } from '@constants/common';
-import { abciQuery } from 'lib/chain/query';
 import type { BroadcastStage } from 'lib/authHub/signBroadcastError';
 import type { IxoTxLookup } from '@utils/ixoTxLookup';
 
@@ -45,6 +47,12 @@ export const CLAIM_CHECK_FAILED = 'We couldn’t check your last claim. Check yo
 export const CLAIM_WAIT_EARLIER = 'Your earlier claim may still go through. Please try again in a minute.';
 export const CLAIM_ALREADY_SUBMITTED = 'Your claim was already submitted.';
 export const CLAIM_ALREADY_SUBMITTED_EARLIER = 'Your claim was already submitted with your earlier answers.';
+/** Changed answers, the earlier claim has not arrived after a while: offered as a choice. */
+export const CLAIM_OFFER_RESEND_TITLE = 'Your earlier claim hasn’t arrived';
+export const CLAIM_OFFER_RESEND =
+  'Send your earlier answers again to finish it? Your changes won’t be sent. You can make a new claim afterwards.';
+export const CLAIM_OFFER_RESEND_BUTTON = 'Send earlier answers';
+export const CLAIM_SENT_EARLIER = 'Your claim was sent with your earlier answers.';
 
 // ---------------------------------------------------------------- the record
 
@@ -65,6 +73,17 @@ export interface PendingClaim {
   parentClaimId?: string;
   parentCollectionId?: string;
   linked?: boolean;
+  /**
+   * The highest account sequence the sends were signed with. A send can only land while the chain's
+   * sequence for the account is at its own: once the chain is past this one and the claim is not there,
+   * none of them can land. Absent when a send's sequence is not known (older records): never certain then.
+   */
+  sequence?: number;
+  sequenceUnknown?: boolean;
+  /** When the last send was signed. */
+  lastSentAt?: number;
+  /** The draft this was submitted from (claimDraftsSlice `draftId`), for other tabs. */
+  draftId?: string;
   createdAt: number;
 }
 
@@ -142,6 +161,59 @@ export function clearPendingClaim(collectionId: string): void {
   }
 }
 
+// ---------------------------------------------------------------- submitted drafts (other tabs)
+
+/**
+ * Drafts whose claim is on chain, per collection, so that another tab holding the same draft says
+ * "already submitted" instead of sending it again. Keyed by the draft's id: a claim started afresh
+ * has a new id, so separate claims in one collection still work in every tab. Same prefix as the
+ * pending records, so sign-out clears it too.
+ */
+interface SubmittedDraft {
+  address: string;
+  draftId: string;
+  claimId: string;
+  at: number;
+}
+const DONE_MAX = 20;
+const DONE_MAX_AGE_MS = 30 * 24 * 3600 * 1000;
+
+export function submittedDraftsKey(collectionId: string): string {
+  return `${KEY_PREFIX}${collectionId}:done`;
+}
+
+function readSubmitted(collectionId: string): SubmittedDraft[] {
+  try {
+    const list = JSON.parse(store()?.getItem(submittedDraftsKey(collectionId)) || '[]');
+    return Array.isArray(list) ? list.filter((e) => e && typeof e.draftId === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function markDraftSubmitted(
+  collectionId: string,
+  address: string,
+  draftId: string | undefined,
+  claimId: string,
+  now: number = Date.now(),
+): void {
+  if (!draftId) return;
+  const list = readSubmitted(collectionId).filter((e) => e.draftId !== draftId && now - e.at < DONE_MAX_AGE_MS);
+  list.push({ address, draftId, claimId, at: now });
+  try {
+    store()?.setItem(submittedDraftsKey(collectionId), JSON.stringify(list.slice(-DONE_MAX)));
+  } catch {
+    // best effort: without it another tab checks the chain as before
+  }
+}
+
+/** The claim id when this account's draft was already submitted (in this or another tab). */
+export function submittedClaimOf(collectionId: string, address: string, draftId: string | undefined): string | null {
+  if (!draftId) return null;
+  return readSubmitted(collectionId).find((e) => e.draftId === draftId && e.address === address)?.claimId ?? null;
+}
+
 // ---------------------------------------------------------------- answers
 
 function stable(value: unknown): unknown {
@@ -176,25 +248,80 @@ function within<T>(promise: Promise<T>, ms: number): Promise<T> {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-export type ChainClaim = { found: false } | { found: true; agentAddress: string; collectionId: string };
+export type ChainClaim =
+  | { found: false; height?: number }
+  | { found: true; agentAddress: string; collectionId: string; height?: number };
+
+let nextId = 1;
+/** One `abci_query` with the height it was answered at (lib/chain/query's helper drops the height). */
+async function abciAt(
+  rpcUrl: string,
+  path: string,
+  data: Uint8Array,
+): Promise<{ code: number; log: string; value: Uint8Array; height: number }> {
+  const response = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: nextId++,
+      method: 'abci_query',
+      params: { path, data: toHex(data), prove: false },
+    }),
+  });
+  if (!response.ok) throw new Error(`Bad status on response: ${response.status}`);
+  const answer = (await response.json())?.result?.response;
+  const height = Number(answer?.height);
+  if (!answer || typeof answer !== 'object' || !Number.isFinite(height) || height <= 0) {
+    throw new Error('Invalid abci_query response');
+  }
+  return {
+    code: Number(answer.code) || 0,
+    log: String(answer.log ?? ''),
+    value: fromBase64(answer.value ?? ''),
+    height,
+  };
+}
 
 /**
- * The claim by id, from chain state (not the indexer, which can lag). `null` = the chain could not be
- * asked. A missing claim is answered by the chain as `claim not found` (code 6 "unknown request" on
- * the current chain, which wraps the claims module's 1100).
+ * The claim by id, from chain state (not the indexer, which can lag), with the height it was read at.
+ * `null` = the chain could not be asked. A missing claim is answered by the chain as `claim not found`
+ * (code 6 "unknown request" on the current chain, which wraps the claims module's 1100).
  */
 export async function readChainClaim(claimId: string, rpcUrl: string = CHAIN_RPC_URL): Promise<ChainClaim | null> {
   try {
-    const bytes = await within(
-      abciQuery(rpcUrl, '/ixo.claims.v1beta1.Query/Claim', QueryClaimRequest.encode({ id: claimId }).finish()),
+    const a = await within(
+      abciAt(rpcUrl, '/ixo.claims.v1beta1.Query/Claim', QueryClaimRequest.encode({ id: claimId }).finish()),
       CHECK_TIMEOUT_MS,
     );
-    const claim = QueryClaimResponse.decode(bytes).claim;
+    if (a.code)
+      return (a.code === 6 || a.code === 1100) && /claim not found/.test(a.log)
+        ? { found: false, height: a.height }
+        : null;
+    const claim = QueryClaimResponse.decode(a.value).claim;
     if (!claim || claim.claimId !== claimId) return null;
-    return { found: true, agentAddress: claim.agentAddress, collectionId: claim.collectionId };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    if (/^Query failed with \((6|1100)\): .*claim not found/.test(message)) return { found: false };
+    return { found: true, agentAddress: claim.agentAddress, collectionId: claim.collectionId, height: a.height };
+  } catch {
+    return null;
+  }
+}
+
+/** The account's sequence on chain and the height it was read at; `null` = unknown. */
+export async function readAccountSequence(
+  address: string,
+  rpcUrl: string = CHAIN_RPC_URL,
+): Promise<{ sequence: number; height: number } | null> {
+  try {
+    const a = await within(
+      abciAt(rpcUrl, '/cosmos.auth.v1beta1.Query/Account', QueryAccountRequest.encode({ address }).finish()),
+      CHECK_TIMEOUT_MS,
+    );
+    if (a.code) return null;
+    const any = QueryAccountResponse.decode(a.value).account;
+    if (any?.typeUrl !== '/cosmos.auth.v1beta1.BaseAccount') return null;
+    const sequence = Number(BaseAccount.decode(any.value).sequence?.toString());
+    return Number.isSafeInteger(sequence) ? { sequence, height: a.height } : null;
+  } catch {
     return null;
   }
 }
@@ -222,22 +349,30 @@ export type PendingOutcome =
 export interface CheckDeps {
   lookupTx: (txHash: string) => Promise<IxoTxLookup>;
   readClaim: (claimId: string) => Promise<ChainClaim | null>;
+  readSequence: (address: string) => Promise<{ sequence: number; height: number } | null>;
 }
 
-export const defaultCheckDeps: CheckDeps = { lookupTx, readClaim: (id) => readChainClaim(id) };
+export const defaultCheckDeps: CheckDeps = {
+  lookupTx,
+  readClaim: (id) => readChainClaim(id),
+  readSequence: (address) => readAccountSequence(address),
+};
 
 function ours(claim: ChainClaim, rec: PendingClaim): boolean {
   return claim.found && claim.agentAddress === rec.address && claim.collectionId === rec.collectionId;
 }
 
 /**
- * What happened to a pending submission. The transactions are read first and the claim after, so a
- * claim from a transaction that was seen is in the state that is read.
+ * What happened to a pending submission. Read in this order: the account sequence, the transactions,
+ * then the claim, so a claim from anything seen earlier is in the state read last. A sequence past the
+ * one the sends were signed with proves they can never land, but only with the claim read at the same
+ * height or later (a node that lags behind gives no proof).
  */
 export async function checkPendingClaim(
   rec: PendingClaim,
   deps: CheckDeps = defaultCheckDeps,
 ): Promise<PendingOutcome> {
+  const seq = rec.sequence !== undefined && !rec.sequenceUnknown ? await deps.readSequence(rec.address) : null;
   const lookups = await Promise.all(rec.txHashes.map((h) => deps.lookupTx(h)));
   const claim = await deps.readClaim(rec.claimId);
   if (!claim) return 'unavailable';
@@ -247,21 +382,43 @@ export async function checkPendingClaim(
   if (lookups.some((l) => l === null)) return 'unavailable';
   // Succeeded in its block but no claim: the answers disagree; check again rather than guess.
   if (lookups.some((l) => l?.found && l.code === 0)) return 'unavailable';
+  // The chain's sequence moved past every send and the claim is not there at that height or later.
+  if (
+    seq &&
+    rec.sequence !== undefined &&
+    seq.sequence > rec.sequence &&
+    claim.height !== undefined &&
+    claim.height >= seq.height
+  ) {
+    return 'not_landed';
+  }
   // Every send failed in its block (or none was ever sent).
   if (lookups.every((l) => l?.found)) return 'not_landed';
   return 'unknown';
 }
 
-export type NextStep = 'done' | 'resend' | 'sign_new' | 'wait' | 'check_failed';
+export type NextStep = 'done' | 'resend' | 'sign_new' | 'wait' | 'offer_resend' | 'check_failed';
 
-export function nextStep(outcome: PendingOutcome, answersChanged: boolean): NextStep {
+/** After this long without an answer, changed answers get the choice to send the earlier ones again. */
+export const OFFER_RESEND_AFTER_MS = 60_000;
+
+/**
+ * `waited`: the last send is at least OFFER_RESEND_AFTER_MS old. `resendEarlier`: the person chose to
+ * send the earlier answers again (same claim id), which settles it: it lands, or the sequence moves on.
+ */
+export function nextStep(
+  outcome: PendingOutcome,
+  answersChanged: boolean,
+  opts: { waited?: boolean; resendEarlier?: boolean } = {},
+): NextStep {
   switch (outcome) {
     case 'landed':
       return 'done';
     case 'not_landed':
       return answersChanged ? 'sign_new' : 'resend';
     case 'unknown':
-      return answersChanged ? 'wait' : 'resend';
+      if (!answersChanged || opts.resendEarlier) return 'resend';
+      return opts.waited ? 'offer_resend' : 'wait';
     default:
       return 'check_failed';
   }
@@ -297,13 +454,19 @@ function isSignBroadcastError(err: unknown): err is SignBroadcastErrorLike {
   return err instanceof Error && err.name === 'SignBroadcastError' && STAGES.includes((err as any).stage);
 }
 
-export type ClaimNoticeKind = 'not_confirmed' | 'check_failed' | 'wait';
+export type ClaimNoticeKind = 'not_confirmed' | 'check_failed' | 'wait' | 'offer_resend';
 /** A failure the person is told about in plain words (`message`); `original` is the underlying error, if any. */
 export type ClaimSubmitNotice = Error & { kind: ClaimNoticeKind; original?: unknown };
 
 function notice(kind: ClaimNoticeKind, original?: unknown): ClaimSubmitNotice {
   const message =
-    kind === 'not_confirmed' ? CLAIM_NOT_CONFIRMED : kind === 'wait' ? CLAIM_WAIT_EARLIER : CLAIM_CHECK_FAILED;
+    kind === 'not_confirmed'
+      ? CLAIM_NOT_CONFIRMED
+      : kind === 'wait'
+      ? CLAIM_WAIT_EARLIER
+      : kind === 'offer_resend'
+      ? CLAIM_OFFER_RESEND
+      : CLAIM_CHECK_FAILED;
   return Object.assign(new Error(message), { name: 'ClaimSubmitNotice', kind, original });
 }
 
@@ -327,7 +490,11 @@ export interface SubmitClaimInput {
   /** Registers a sub-claim with its base claim (true = registered). */
   link?: (rec: PendingClaim) => Promise<boolean>;
   /** Broadcasts MsgSubmitClaim for `claimId`; `onSigned` gets the hash before broadcast (onSign options). */
-  broadcast: (claimId: string, onSigned: (txHash: string) => void) => Promise<unknown>;
+  broadcast: (claimId: string, onSigned: (txHash: string, signed?: { sequence: number }) => void) => Promise<unknown>;
+  /** The draft being submitted (claimDraftsSlice `draftId`): checked against other tabs' submissions. */
+  draftId?: string;
+  /** The person chose to send the earlier answers again (after `offer_resend`). */
+  resendEarlier?: boolean;
   /** Called before the pending submission is checked (to show "Checking..."). */
   onChecking?: () => void;
   deps?: Partial<CheckDeps> & {
@@ -345,6 +512,8 @@ export interface SubmitClaimResult {
   /** The answers on screen differ from the ones in that claim. */
   answersChanged: boolean;
   parentClaimId?: string;
+  /** Another tab had already submitted this draft. */
+  otherTab?: boolean;
 }
 
 export async function submitClaimOnce(input: SubmitClaimInput): Promise<SubmitClaimResult> {
@@ -353,24 +522,40 @@ export async function submitClaimOnce(input: SubmitClaimInput): Promise<SubmitCl
   const checkDeps: CheckDeps = {
     lookupTx: d.lookupTx ?? defaultCheckDeps.lookupTx,
     readClaim: d.readClaim ?? defaultCheckDeps.readClaim,
+    readSequence: d.readSequence ?? defaultCheckDeps.readSequence,
   };
   const load = d.load ?? loadPendingClaim;
   const save = d.save ?? savePendingClaim;
   const clear = d.clear ?? clearPendingClaim;
   const now = d.now ?? Date.now;
 
+  // Another tab already submitted this very draft (checked at the moment of submitting).
+  const doneElsewhere = submittedClaimOf(collectionId, address, input.draftId);
+  if (doneElsewhere) return { claimId: doneElsewhere, already: true, answersChanged: false, otherTab: true };
+  const finish = (r: SubmitClaimResult): SubmitClaimResult => {
+    clear(collectionId);
+    markDraftSubmitted(collectionId, address, input.draftId, r.claimId, now());
+    return r;
+  };
+
   let rec = load(collectionId, address);
   const resend = !!rec;
+  let earlierAnswers = false;
   if (rec) {
     input.onChecking?.();
     const answersChanged = rec.answersHash !== answersHash;
-    const step = nextStep(await checkPendingClaim(rec, checkDeps), answersChanged);
+    const waited = now() - (rec.lastSentAt ?? rec.createdAt) >= OFFER_RESEND_AFTER_MS;
+    const step = nextStep(await checkPendingClaim(rec, checkDeps), answersChanged, {
+      waited,
+      resendEarlier: input.resendEarlier,
+    });
     if (step === 'done') {
-      clear(collectionId);
-      return { claimId: rec.claimId, already: true, answersChanged, parentClaimId: rec.parentClaimId };
+      return finish({ claimId: rec.claimId, already: true, answersChanged, parentClaimId: rec.parentClaimId });
     }
     if (step === 'check_failed') throw notice('check_failed');
     if (step === 'wait') throw notice('wait');
+    if (step === 'offer_resend') throw notice('offer_resend');
+    earlierAnswers = step === 'resend' && answersChanged;
     if (step === 'sign_new') {
       clear(collectionId);
       rec = null;
@@ -387,6 +572,7 @@ export async function submitClaimOnce(input: SubmitClaimInput): Promise<SubmitCl
       network: CHAIN_ID,
       answersHash,
       txHashes: [],
+      ...(input.draftId ? { draftId: input.draftId } : {}),
       ...(created.parentClaimId && created.parentCollectionId
         ? { parentClaimId: created.parentClaimId, parentCollectionId: created.parentCollectionId, linked: false }
         : {}),
@@ -406,10 +592,14 @@ export async function submitClaimOnce(input: SubmitClaimInput): Promise<SubmitCl
   const sent: PendingClaim = rec;
   let current: PendingClaim = rec;
   try {
-    await input.broadcast(sent.claimId, (txHash) => {
+    await input.broadcast(sent.claimId, (txHash, signed) => {
+      const known = typeof signed?.sequence === 'number' && !current.sequenceUnknown;
       current = {
         ...current,
         txHashes: current.txHashes.includes(txHash) ? current.txHashes : [...current.txHashes, txHash],
+        sequence: known ? Math.max(current.sequence ?? -1, signed!.sequence) : undefined,
+        sequenceUnknown: !known,
+        lastSentAt: now(),
       };
       // Inside the signer, before broadcast: if this throws, nothing is broadcast (`not_sent`).
       save(current);
@@ -422,8 +612,12 @@ export async function submitClaimOnce(input: SubmitClaimInput): Promise<SubmitCl
       if (err.stage === 'failed_on_chain' && (isClaimDuplicateError(err, sent.claimId) || resend)) {
         const claim = await checkDeps.readClaim(sent.claimId);
         if (claim && ours(claim, current)) {
-          clear(collectionId);
-          return { claimId: sent.claimId, already: true, answersChanged: false, parentClaimId: sent.parentClaimId };
+          return finish({
+            claimId: sent.claimId,
+            already: true,
+            answersChanged: earlierAnswers,
+            parentClaimId: sent.parentClaimId,
+          });
         }
         if (isClaimDuplicateError(err, sent.claimId)) throw notice('check_failed', err);
       }
@@ -444,6 +638,10 @@ export async function submitClaimOnce(input: SubmitClaimInput): Promise<SubmitCl
     throw err;
   }
 
-  clear(collectionId);
-  return { claimId: sent.claimId, already: false, answersChanged: false, parentClaimId: sent.parentClaimId };
+  return finish({
+    claimId: sent.claimId,
+    already: false,
+    answersChanged: earlierAnswers,
+    parentClaimId: sent.parentClaimId,
+  });
 }
