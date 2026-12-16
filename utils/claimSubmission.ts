@@ -28,8 +28,7 @@ import { QueryClaimRequest, QueryClaimResponse } from '@ixo/impactxclient-sdk/co
 
 import { CHAIN_ID, CHAIN_RPC_URL } from '@constants/common';
 import { abciQuery } from 'lib/chain/query';
-import { SignBroadcastError } from 'lib/authHub/signBroadcastError';
-import { PRE_SIGN_TIMEOUT_MS, withTimeout } from '@utils/fetchTimeout';
+import type { BroadcastStage } from 'lib/authHub/signBroadcastError';
 import type { IxoTxLookup } from '@utils/ixoTxLookup';
 
 // ---------------------------------------------------------------- user texts
@@ -165,6 +164,18 @@ export function answersFingerprint(answers: Record<string, unknown>): string {
 
 // ---------------------------------------------------------------- what the chain says
 
+/** Same limit as the tx lookup (utils/ixoTxLookup, PRE_SIGN_TIMEOUT_MS). */
+const CHECK_TIMEOUT_MS = 15_000;
+
+/** A local timeout: utils/fetchTimeout would add its Error subclass to the claim form's first load. */
+function within<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`timed out after ${ms / 1000}s`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 export type ChainClaim = { found: false } | { found: true; agentAddress: string; collectionId: string };
 
 /**
@@ -174,10 +185,9 @@ export type ChainClaim = { found: false } | { found: true; agentAddress: string;
  */
 export async function readChainClaim(claimId: string, rpcUrl: string = CHAIN_RPC_URL): Promise<ChainClaim | null> {
   try {
-    const bytes = await withTimeout(
+    const bytes = await within(
       abciQuery(rpcUrl, '/ixo.claims.v1beta1.Query/Claim', QueryClaimRequest.encode({ id: claimId }).finish()),
-      PRE_SIGN_TIMEOUT_MS,
-      'claim query',
+      CHECK_TIMEOUT_MS,
     );
     const claim = QueryClaimResponse.decode(bytes).claim;
     if (!claim || claim.claimId !== claimId) return null;
@@ -264,32 +274,41 @@ export function nextStep(outcome: PendingOutcome, answersChanged: boolean): Next
  * id already exists` (the probe in reports/2026-12-16-jambo-slim/results/double-claim.md).
  */
 export function isClaimDuplicateError(err: unknown, claimId: string): boolean {
-  if (!(err instanceof SignBroadcastError) || err.stage !== 'failed_on_chain') return false;
+  if (!isSignBroadcastError(err) || err.stage !== 'failed_on_chain') return false;
   const message = err.message;
   return /\bCode: 1105;/.test(message) && message.includes(`id ${claimId}: claim with id already exists`);
 }
 
 /** CheckTx refused the resend because an earlier send of this account is still waiting in the mempool. */
 function isSequenceMismatch(err: unknown): boolean {
-  return (
-    err instanceof SignBroadcastError && err.stage === 'not_sent' && /account sequence mismatch/i.test(err.message)
-  );
+  return isSignBroadcastError(err) && err.stage === 'not_sent' && /account sequence mismatch/i.test(err.message);
 }
 
 // ---------------------------------------------------------------- one submission
 
-/** A failure the person is told about in plain words; `original` is the underlying error, if any. */
-export class ClaimSubmitNotice extends Error {
-  readonly kind: 'not_confirmed' | 'check_failed' | 'wait';
-  readonly original?: unknown;
+/**
+ * A `SignBroadcastError` (lib/authHub/signBroadcastError), recognised by its name and stage rather than
+ * `instanceof`: importing the class would bring the transpiled Error-subclass helpers into the claim
+ * form's first load for one check.
+ */
+type SignBroadcastErrorLike = Error & { stage: BroadcastStage; txHash: string | null };
+const STAGES: readonly string[] = ['not_sent', 'failed_on_chain', 'maybe_sent'];
+function isSignBroadcastError(err: unknown): err is SignBroadcastErrorLike {
+  return err instanceof Error && err.name === 'SignBroadcastError' && STAGES.includes((err as any).stage);
+}
 
-  constructor(kind: ClaimSubmitNotice['kind'], original?: unknown) {
-    super(kind === 'not_confirmed' ? CLAIM_NOT_CONFIRMED : kind === 'wait' ? CLAIM_WAIT_EARLIER : CLAIM_CHECK_FAILED);
-    Object.setPrototypeOf(this, ClaimSubmitNotice.prototype);
-    this.name = 'ClaimSubmitNotice';
-    this.kind = kind;
-    this.original = original;
-  }
+export type ClaimNoticeKind = 'not_confirmed' | 'check_failed' | 'wait';
+/** A failure the person is told about in plain words (`message`); `original` is the underlying error, if any. */
+export type ClaimSubmitNotice = Error & { kind: ClaimNoticeKind; original?: unknown };
+
+function notice(kind: ClaimNoticeKind, original?: unknown): ClaimSubmitNotice {
+  const message =
+    kind === 'not_confirmed' ? CLAIM_NOT_CONFIRMED : kind === 'wait' ? CLAIM_WAIT_EARLIER : CLAIM_CHECK_FAILED;
+  return Object.assign(new Error(message), { name: 'ClaimSubmitNotice', kind, original });
+}
+
+export function isClaimSubmitNotice(err: unknown): err is ClaimSubmitNotice {
+  return err instanceof Error && err.name === 'ClaimSubmitNotice';
 }
 
 export interface NewClaim {
@@ -350,8 +369,8 @@ export async function submitClaimOnce(input: SubmitClaimInput): Promise<SubmitCl
       clear(collectionId);
       return { claimId: rec.claimId, already: true, answersChanged, parentClaimId: rec.parentClaimId };
     }
-    if (step === 'check_failed') throw new ClaimSubmitNotice('check_failed');
-    if (step === 'wait') throw new ClaimSubmitNotice('wait');
+    if (step === 'check_failed') throw notice('check_failed');
+    if (step === 'wait') throw notice('wait');
     if (step === 'sign_new') {
       clear(collectionId);
       rec = null;
@@ -396,7 +415,7 @@ export async function submitClaimOnce(input: SubmitClaimInput): Promise<SubmitCl
       save(current);
     });
   } catch (err) {
-    if (err instanceof SignBroadcastError) {
+    if (isSignBroadcastError(err)) {
       // The chain refused it. If that is because a claim with this id is already there (the
       // duplicate error, or — on a resend — no authorization left because the first one used up the
       // person's quota), it counts only once the claim is confirmed on chain as this person's.
@@ -406,9 +425,9 @@ export async function submitClaimOnce(input: SubmitClaimInput): Promise<SubmitCl
           clear(collectionId);
           return { claimId: sent.claimId, already: true, answersChanged: false, parentClaimId: sent.parentClaimId };
         }
-        if (isClaimDuplicateError(err, sent.claimId)) throw new ClaimSubmitNotice('check_failed', err);
+        if (isClaimDuplicateError(err, sent.claimId)) throw notice('check_failed', err);
       }
-      if (err.stage === 'maybe_sent') throw new ClaimSubmitNotice('not_confirmed', err);
+      if (err.stage === 'maybe_sent') throw notice('not_confirmed', err);
       // Never reached a block, or failed in it: that send can no longer create the claim.
       if (err.txHash) {
         const h = err.txHash;
@@ -420,8 +439,7 @@ export async function submitClaimOnce(input: SubmitClaimInput): Promise<SubmitCl
         }
       }
       // A resend refused because the earlier send is still in the mempool: it is still on its way.
-      if (resend && isSequenceMismatch(err) && current.txHashes.length > 0)
-        throw new ClaimSubmitNotice('not_confirmed', err);
+      if (resend && isSequenceMismatch(err) && current.txHashes.length > 0) throw notice('not_confirmed', err);
     }
     throw err;
   }

@@ -8,7 +8,7 @@ import {
   answersFingerprint,
   checkPendingClaim,
   clearPendingClaim,
-  ClaimSubmitNotice,
+  isClaimSubmitNotice,
   CLAIM_CHECK_FAILED,
   CLAIM_NOT_CONFIRMED,
   CLAIM_WAIT_EARLIER,
@@ -200,6 +200,23 @@ describe('readChainClaim (chain state, abci_query)', () => {
       vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))),
     );
     expect(await readChainClaim('x', 'http://rpc')).toBeNull();
+  });
+});
+
+describe('readChainClaim timeout', () => {
+  it('a chain that does not answer in 15 s is unknown (null)', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(() => new Promise(() => {})),
+      );
+      const p = readChainClaim('x', 'http://rpc');
+      await vi.advanceTimersByTimeAsync(15_001);
+      expect(await p).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -397,7 +414,8 @@ describe('submitClaimOnce', () => {
     const w = world();
     w.next = 'maybe_sent_lands';
     const err = await submitClaimOnce(w.input()).catch((e) => e);
-    expect(err).toBeInstanceOf(ClaimSubmitNotice);
+    expect(isClaimSubmitNotice(err)).toBe(true);
+    expect(err.kind).toBe('not_confirmed');
     expect(err.message).toBe(CLAIM_NOT_CONFIRMED);
     expect(loadPendingClaim(COL, ADDR)?.txHashes).toHaveLength(1);
 
