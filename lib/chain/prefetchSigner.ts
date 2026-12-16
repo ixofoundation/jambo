@@ -7,6 +7,8 @@
  * still static it costs nothing. A failed prefetch is ignored: the real
  * import at signing time loads it again (and reports a failure there).
  */
+import { quietChunkLoad } from 'lib/chunkRecovery';
+
 let started = false;
 
 type IdleWindow = Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number };
@@ -15,7 +17,8 @@ export function prefetchSigner(): void {
   if (started || typeof window === 'undefined') return;
   started = true;
   const load = () => {
-    import('lib/authHub/signAndBroadcast').catch(() => {
+    // Quiet: a failed prefetch never reloads the page or shows the chunk message.
+    quietChunkLoad(() => import('lib/authHub/signAndBroadcast')).catch(() => {
       started = false;
     });
   };

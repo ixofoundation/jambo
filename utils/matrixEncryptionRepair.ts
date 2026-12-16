@@ -1,6 +1,7 @@
 // cspell:ignore megolm falsey decryptable
 import type { MatrixClient, SecretStorageAccountDataEvents } from 'matrix-js-sdk';
 import { loadMatrixRuntime } from 'lib/matrix/runtimeLoader';
+import { withReloadHeld } from 'lib/chunkRecovery';
 
 import {
   generatePasswordFromMnemonic,
@@ -284,6 +285,12 @@ async function collectSecretPlacement(mxClient: MatrixClient): Promise<string[]>
  *   any keys that were already backed up.
  */
 export async function repairMatrixEncryption(mxClient: MatrixClient, mnemonic: string): Promise<void> {
+  // Encryption setup / PIN recovery writes keys to the server in several steps: a failed code
+  // chunk must not reload the page in the middle of it (the chunk message is shown instead).
+  return withReloadHeld(() => repairMatrixEncryptionNow(mxClient, mnemonic));
+}
+
+async function repairMatrixEncryptionNow(mxClient: MatrixClient, mnemonic: string): Promise<void> {
   const crypto = mxClient.getCrypto();
   if (!crypto) throw new Error('Crypto API unavailable');
 

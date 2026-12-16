@@ -6,7 +6,7 @@ import { Coin } from '@ixo/impactxclient-sdk/codegen/cosmos/base/v1beta1/coin';
 import { MsgEvaluateClaim, MsgSubmitClaim } from '@ixo/impactxclient-sdk/codegen/ixo/claims/v1beta1/tx';
 import { createChainQueryClient, decodeClaimAuthorization } from 'lib/chain/query';
 import { prefetchSigner } from 'lib/chain/prefetchSigner';
-import { holdReload } from 'lib/chunkRecovery';
+import { holdReload, quietChunkLoad } from 'lib/chunkRecovery';
 import { GrantAuthorization } from '@ixo/impactxclient-sdk/types/codegen/cosmos/authz/v1beta1/authz';
 import { createMatrixBidBotClient, createMatrixClaimBotClient } from '@ixo/matrixclient-sdk';
 
@@ -183,10 +183,11 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
 
   // Preload the sheets as soon as the form knows it needs them.
   useEffect(() => {
-    if (approvePaymentActive) loadApprovePaymentSourceClaimModal().catch(() => {});
+    // Preloads are quiet: a failure never reloads; the sheet's own load recovers as usual.
+    if (approvePaymentActive) quietChunkLoad(loadApprovePaymentSourceClaimModal).catch(() => {});
   }, [approvePaymentActive]);
   useEffect(() => {
-    if (requiresBaseClaim) loadSubclaimModal().catch(() => {});
+    if (requiresBaseClaim) quietChunkLoad(loadSubclaimModal).catch(() => {});
   }, [requiresBaseClaim]);
 
   // Load survey CSS

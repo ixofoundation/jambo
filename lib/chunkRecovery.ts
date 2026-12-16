@@ -92,13 +92,32 @@ export function decideRecovery(f: RecoveryFacts): Recovery {
  * field or text area the person can edit, or editable text. Conservative on
  * purpose: when in doubt, the message is shown instead of reloading.
  */
-export function hasTypedInput(doc: Document | undefined = typeof document === 'undefined' ? undefined : document): boolean {
+export function hasTypedInput(
+  doc: Document | undefined = typeof document === 'undefined' ? undefined : document,
+): boolean {
   if (!doc) return false;
-  const fields = doc.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea');
+  const fields = doc.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
+    'input, textarea, select',
+  );
   for (const field of Array.from(fields)) {
-    if (field.disabled || field.readOnly) continue;
+    if (field.disabled || (field as HTMLInputElement).readOnly) continue;
+    if (field.tagName === 'SELECT') {
+      // A choice made in a list: some option differs from the page's default.
+      const options = Array.from((field as HTMLSelectElement).options ?? []);
+      if (options.some((o) => o.selected !== o.defaultSelected)) return true;
+      continue;
+    }
     const type = (field.getAttribute('type') || 'text').toLowerCase();
-    if (field.tagName === 'INPUT' && ['hidden', 'checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color', 'file', 'image'].includes(type))
+    if (field.tagName === 'INPUT' && (type === 'radio' || type === 'checkbox')) {
+      if ((field as HTMLInputElement).checked) return true;
+      continue;
+    }
+    // A chosen file (an evidence photo or document): its value is the file name.
+    if (field.tagName === 'INPUT' && type === 'file') {
+      if (field.value) return true;
+      continue;
+    }
+    if (field.tagName === 'INPUT' && ['hidden', 'button', 'submit', 'reset', 'range', 'color', 'image'].includes(type))
       continue;
     if (field.value && field.value.trim() !== '') return true;
   }
@@ -173,20 +192,43 @@ export function recoverFromChunkFailure(reload: () => void = () => window.locati
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+// ---------------------------------------------------------------------------
+// Quiet loads: prefetches nobody waits for
+// ---------------------------------------------------------------------------
+let quietDepth = 0;
+
+/**
+ * Start a prefetch (`quietChunkLoad(() => import('…'))`). Chunks requested
+ * while `start` runs (webpack requests them synchronously inside `import()`)
+ * are retried once as usual, but a failure only rejects to the caller: no
+ * reload, no message, and the one automatic reload of this build is kept for
+ * code someone needs. A real load of the same chunk recovers as before.
+ */
+export function quietChunkLoad<T>(start: () => Promise<T>): Promise<T> {
+  quietDepth += 1;
+  try {
+    return start();
+  } finally {
+    quietDepth -= 1;
+  }
+}
+
 /** Wrap a webpack runtime's chunk loader (retry once, then recover). Exported for tests. */
 export function wrapChunkLoader(runtime: WebpackRuntime, recover: () => void = () => recoverFromChunkFailure()): void {
   const load = runtime.e as ChunkLoader & { __jamboRecovery?: true };
   if (load.__jamboRecovery) return;
-  const wrapped: ChunkLoader & { __jamboRecovery?: true } = (chunkId) =>
-    load(chunkId).catch((err: unknown) => {
+  const wrapped: ChunkLoader & { __jamboRecovery?: true } = (chunkId) => {
+    const quiet = quietDepth > 0;
+    return load(chunkId).catch((err: unknown) => {
       if (!isChunkLoadError(err)) throw err;
       return wait(RETRY_DELAY_MS)
         .then(() => load(chunkId))
         .catch((again: unknown) => {
-          if (isChunkLoadError(again)) recover();
+          if (isChunkLoadError(again) && !quiet) recover();
           throw again;
         });
     });
+  };
   wrapped.__jamboRecovery = true;
   runtime.e = wrapped;
 }

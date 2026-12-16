@@ -8,6 +8,7 @@ import {
   hasTypedInput,
   holdReload,
   isChunkLoadError,
+  quietChunkLoad,
   recoverFromChunkFailure,
   subscribeChunkNotice,
   withReloadHeld,
@@ -21,7 +22,10 @@ function chunkError(id = '123') {
 }
 
 /** A document with the given fields (only what hasTypedInput reads). */
-function doc(fields: Array<Partial<HTMLInputElement> & { tagName?: string; attrs?: Record<string, string> }>, editable = false) {
+function doc(
+  fields: Array<Partial<HTMLInputElement> & { tagName?: string; attrs?: Record<string, string> }>,
+  editable = false,
+) {
   const els = fields.map((f) => ({
     tagName: f.tagName ?? 'INPUT',
     disabled: false,
@@ -88,9 +92,22 @@ describe('hasTypedInput', () => {
           { value: 'x', readOnly: true },
           { value: 'x', attrs: { type: 'hidden' } },
           { value: 'on', attrs: { type: 'checkbox' } },
-          { value: 'C:\\fakepath\\a.png', attrs: { type: 'file' } },
+          { value: '', attrs: { type: 'file' } },
         ]),
       ),
+    ).toBe(false);
+  });
+  // Review finding 2: answers a reload would lose that are not typed text.
+  it('a checked radio or checkbox, a chosen file and a changed select count', () => {
+    expect(hasTypedInput(doc([{ value: 'yes', checked: true, attrs: { type: 'radio' } }]))).toBe(true);
+    expect(hasTypedInput(doc([{ value: 'on', checked: true, attrs: { type: 'checkbox' } }]))).toBe(true);
+    expect(hasTypedInput(doc([{ value: 'C:\\fakepath\\a.png', attrs: { type: 'file' } }]))).toBe(true);
+    const option = (selected: boolean, defaultSelected: boolean) => ({ selected, defaultSelected });
+    expect(
+      hasTypedInput(doc([{ tagName: 'SELECT', options: [option(false, true), option(true, false)] } as any])),
+    ).toBe(true);
+    expect(
+      hasTypedInput(doc([{ tagName: 'SELECT', options: [option(true, true), option(false, false)] } as any])),
     ).toBe(false);
   });
 });
@@ -166,7 +183,7 @@ describe('wrapChunkLoader', () => {
     const p = runtime.e('123');
     const settled = p.catch((e: Error) => e);
     await vi.advanceTimersByTimeAsync(RETRY_DELAY_MS);
-    expect((await settled as Error).name).toBe('ChunkLoadError');
+    expect(((await settled) as Error).name).toBe('ChunkLoadError');
     expect(load).toHaveBeenCalledTimes(2);
     expect(recover).toHaveBeenCalledTimes(1);
   });
@@ -182,5 +199,48 @@ describe('wrapChunkLoader', () => {
     await expect(runtime.e('1')).rejects.toThrow('module threw');
     expect(load).toHaveBeenCalledTimes(1);
     expect(recover).not.toHaveBeenCalled();
+  });
+});
+
+// Review finding 2: a background prefetch that fails must not reload the page or show the message.
+describe('quiet chunk loads (prefetches)', () => {
+  it('a failed quiet load is retried, then rejected to its caller without recovery', async () => {
+    vi.useFakeTimers();
+    const load = vi.fn().mockRejectedValue(chunkError());
+    const runtime = { e: load };
+    const recover = vi.fn();
+    wrapChunkLoader(runtime, recover);
+    const p = quietChunkLoad(() => runtime.e('123'));
+    const settled = p.catch((e: Error) => e);
+    await vi.advanceTimersByTimeAsync(RETRY_DELAY_MS);
+    expect(((await settled) as Error).name).toBe('ChunkLoadError');
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(recover).not.toHaveBeenCalled();
+  });
+
+  it('a real load of the same chunk while a prefetch runs still recovers', async () => {
+    vi.useFakeTimers();
+    const load = vi.fn().mockRejectedValue(chunkError());
+    const runtime = { e: load };
+    const recover = vi.fn();
+    wrapChunkLoader(runtime, recover);
+    const quiet = quietChunkLoad(() => runtime.e('123')).catch((e: Error) => e);
+    const loud = runtime.e('123').catch((e: Error) => e);
+    await vi.advanceTimersByTimeAsync(RETRY_DELAY_MS);
+    await quiet;
+    await loud;
+    expect(recover).toHaveBeenCalledTimes(1);
+  });
+
+  it('quiet only covers loads started inside it', async () => {
+    const load = vi.fn().mockResolvedValue('ok');
+    const runtime = { e: load };
+    wrapChunkLoader(runtime, vi.fn());
+    await expect(quietChunkLoad(() => runtime.e('1'))).resolves.toBe('ok');
+    expect(() =>
+      quietChunkLoad(() => {
+        throw new Error('sync');
+      }),
+    ).toThrow('sync');
   });
 });
