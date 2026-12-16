@@ -45,6 +45,21 @@ const SESSION_ENDED_MESSAGE = 'Your Data Store session has ended. Please sign in
 const OPEN_IN_ANOTHER_TAB_MESSAGE = 'The Data Store is open in another tab. Close that tab, or use it here.';
 const SETUP_AGAIN_MESSAGE = 'Your Data Store needs to be set up again. Please sign in again.';
 
+/**
+ * Run `cb` once the browser is idle after the first paint (bounded: at most about 2 s later).
+ * Browsers without requestIdleCallback (Safari) run it right after the next frame.
+ */
+function whenIdleAfterPaint(cb: () => void) {
+  const w = window as Window & {
+    requestIdleCallback?: (fn: () => void, opts?: { timeout: number }) => number;
+  };
+  if (typeof w.requestIdleCallback === 'function') {
+    w.requestIdleCallback(cb, { timeout: 2000 });
+  } else {
+    w.requestAnimationFrame(() => setTimeout(cb, 0));
+  }
+}
+
 export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ children }) => {
   const auth = useAuth();
   const router = useRouter();
@@ -73,8 +88,19 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
   const signOutStartedRef = useRef(false);
   const logoutRef = useRef(auth.logout);
   logoutRef.current = auth.logout;
+  // A re-attach waiting for the browser to be idle (see reattachMatrix): calling this starts it now.
+  const startNowRef = useRef<(() => void) | null>(null);
+  const requestStart = useCallback(() => {
+    const startNow = startNowRef.current;
+    startNowRef.current = null;
+    startNow?.();
+  }, []);
 
-  const getMatrixClient = useCallback(() => mxClientRef.current, []);
+  // Anything that needs the client starts a deferred re-attach at once.
+  const getMatrixClient = useCallback(() => {
+    if (!mxClientRef.current) requestStart();
+    return mxClientRef.current;
+  }, [requestStart]);
 
   /** Sign out once per page (session ended, foreign or unusable Data Store session). */
   const signOutOnce = useCallback(async () => {
@@ -207,6 +233,8 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
   }, [status, error]);
 
   const awaitCompletion = useCallback((opts?: { quiet?: boolean }): Promise<void> => {
+    // Something needs the Data Store: a re-attach still waiting for idle starts now.
+    requestStart();
     const current = statusRef.current;
     if (current === 'success' && mxClientRef.current) {
       return Promise.resolve();
@@ -221,7 +249,7 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
     return new Promise<void>((resolve, reject) => {
       awaitersRef.current.push({ resolve, reject });
     });
-  }, []);
+  }, [requestStart]);
 
   // Auto-setup Matrix when user is authenticated.
   // - Fresh login (mnemonic in secure storage): full setup including E2EE bootstrap.
@@ -255,6 +283,9 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
     const attempt = ++attemptRef.current;
     const isCurrent = () => attempt === attemptRef.current;
     setLockConflict(false);
+    // Only the first re-attach of a page waits for idle; Retry and "Use here" start at once.
+    const deferReattach = retryCount === 0;
+    startNowRef.current = null;
 
     // Data Store tokens saved for a different account than the one signed in (a previous learner
     // on a shared device: session expiry and the auth migration clear only the auth keys) must
@@ -337,6 +368,24 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
       setStatusMessage('Reconnecting to Data Store...');
       setError(null);
       setErrorDetails(null);
+
+      if (deferReattach) {
+        // Keep the main thread for the first screen: start the client when the browser is idle
+        // after the first paint, or at once when something needs it (awaitCompletion,
+        // getMatrixClient, ensureEncryptionReady all call requestStart).
+        await new Promise<void>((resolve) => {
+          let started = false;
+          const start = () => {
+            if (started) return;
+            started = true;
+            if (startNowRef.current === start) startNowRef.current = null;
+            resolve();
+          };
+          startNowRef.current = start;
+          whenIdleAfterPaint(start);
+        });
+        if (!isCurrent()) return;
+      }
 
       try {
         if (!(await acquireSessionLock(handleLockLost))) {
