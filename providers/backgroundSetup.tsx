@@ -15,11 +15,9 @@ import {
   stopMatrixClient,
 } from '@utils/matrix';
 import { acquireSessionLock, claimSessionLock, releaseSessionLock, SessionLockLostReason } from '@utils/sessionLock';
-import {
-  isMatrixEncryptionReady,
-  repairMatrixEncryption,
-  formatEncryptionDiagnostics,
-} from '@utils/matrixEncryptionRepair';
+// The repair code and the local-currency resolver (with the KYC / credential readers behind it)
+// load on use, after the Data Store is up; only the small error report stays in the app shell.
+import { formatEncryptionDiagnostics } from '@utils/matrixEncryptionDiagnostics';
 import { initialiseDehydrationIfEnabled } from '@utils/dehydration';
 import { secret } from '@utils/secrets';
 import { secureLoad, secureReset } from '@utils/storage';
@@ -27,7 +25,8 @@ import { activateDeckPrefs, hydrateDeckPrefsFromMatrix, prefetchDeckPrefs } from
 import { loadMatrixRuntime } from 'lib/matrix/runtimeLoader';
 import { withReloadHeld } from 'lib/chunkRecovery';
 import { HTTP_API_EVENT_SESSION_LOGGED_OUT } from 'lib/matrix/sdkConstants';
-import { initLocalCurrency } from '@utils/localCurrency';
+const loadEncryptionRepair = () => import('@utils/matrixEncryptionRepair');
+const loadLocalCurrency = () => import('@utils/localCurrency');
 import { fetchMatrixProfile } from '@providers/auth';
 import authConstants from '@constants/auth';
 import { track } from 'lib/analytics/client';
@@ -420,9 +419,10 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
         fetchMatrixProfile();
         void hydrateDeckPrefsFromMatrix(mxClient).catch((err) => console.warn('Deck prefs hydration failed:', err));
         if (auth.matrixRoomId && auth.address) {
-          void initLocalCurrency(mxClient, auth.matrixRoomId, auth.address).catch((err) =>
-            console.warn('Local currency resolution failed:', err),
-          );
+          const { matrixRoomId, address } = auth;
+          void loadLocalCurrency()
+            .then(({ initLocalCurrency }) => initLocalCurrency(mxClient, matrixRoomId, address))
+            .catch((err) => console.warn('Local currency resolution failed:', err));
         }
       } catch (err: any) {
         if (!isCurrent()) return;
@@ -479,6 +479,7 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
         attachClient(mxClient);
 
         setStatusMessage('Setting up encryption...');
+        const { repairMatrixEncryption } = await loadEncryptionRepair();
         await repairMatrixEncryption(mxClient, mnemonic);
         if (!isCurrent()) return;
 
@@ -496,9 +497,10 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
         fetchMatrixProfile();
         void hydrateDeckPrefsFromMatrix(mxClient).catch((err) => console.warn('Deck prefs hydration failed:', err));
         if (auth.matrixRoomId && auth.address) {
-          void initLocalCurrency(mxClient, auth.matrixRoomId, auth.address).catch((err) =>
-            console.warn('Local currency resolution failed:', err),
-          );
+          const { matrixRoomId, address } = auth;
+          void loadLocalCurrency()
+            .then(({ initLocalCurrency }) => initLocalCurrency(mxClient, matrixRoomId, address))
+            .catch((err) => console.warn('Local currency resolution failed:', err));
         }
       } catch (err: any) {
         if (!isCurrent()) return;
@@ -585,6 +587,7 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
     const mxClient = mxClientRef.current;
     if (!mxClient) throw new Error('Data Store is not ready');
 
+    const { isMatrixEncryptionReady } = await loadEncryptionRepair();
     const check = await isMatrixEncryptionReady(mxClient);
     if (check.ready) return;
 
@@ -628,6 +631,7 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
     setStatusMessage('Setting up encryption...');
 
     try {
+      const { repairMatrixEncryption } = await loadEncryptionRepair();
       await repairMatrixEncryption(mxClientRef.current, mnemonic);
       setStatus('success');
       setStatusMessage('Data Store ready');
