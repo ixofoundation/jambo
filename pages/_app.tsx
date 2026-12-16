@@ -1,5 +1,6 @@
 import type { AppProps } from 'next/app';
 
+import '@styles/fonts.css';
 import '@styles/globals.scss';
 import '@styles/variables.scss';
 import 'react-toastify/dist/ReactToastify.css';

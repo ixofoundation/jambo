@@ -29,10 +29,15 @@ class MyDocument extends Document {
           <meta name='twitter:card' content='summary_large_image' />
           <meta name='twitter:image' content={config.siteUrl + '/images/social/social.png'} />
 
-          {/* Font Setup */}
-          <link rel='preconnect' href='https://fonts.googleapis.com' />
-          <link rel='preconnect' href='https://fonts.gstatic.com' crossOrigin='true' />
-          <link href={config.fontUrl} rel='stylesheet' />
+          {/* Font Setup: Nunito is self-hosted (styles/fonts.css, public/fonts/).
+              The latin file is fetched at once; other subsets only when a page needs them. */}
+          <link
+            rel='preload'
+            href='/fonts/nunito-v32/latin.woff2'
+            as='font'
+            type='font/woff2'
+            crossOrigin='anonymous'
+          />
           <style>{`:root { --font-family-name: ${config.fontName}; }`}</style>
         </Head>
 
