@@ -23,6 +23,7 @@
     "@ixo/matrixclient-sdk": "1.0.0",
     "@ixo/names-client": "0.2.1",
     "@ixo/ucan": "2.4.0",
+    "@matrix-org/matrix-sdk-crypto-wasm": "https://github.com/ixofoundation/matrix-sdk-crypto-wasm/releases/download/v18.9.2-ixo.1/matrix-org-matrix-sdk-crypto-wasm-18.9.2-ixo.1.tgz",
     "@noble/hashes": "1.8.0",
     "@reduxjs/toolkit": "2.11.2",
     "@stablelib/ed25519": "1.0.3",
@@ -34,7 +35,7 @@
     "crypto-js": "4.2.0",
     "long": "5.3.2",
     "maplibre-gl": "^5.6.1",
-    "matrix-js-sdk": "41.9.0",
+    "matrix-js-sdk": "https://github.com/ixofoundation/matrix-js-sdk/releases/download/v45.2.0-ixo.4/matrix-js-sdk-45.2.0-ixo.4.tgz",
     "next": "12.1.6",
     "next-transpile-modules": "9.1.0",
     "posthog-js": "1.370.1",
@@ -51,7 +52,9 @@
   "resolutions": {
     "@types/react": "18.0.9",
     "@cosmjs/stargate": "0.39.0",
-    "**/@cosmjs/encoding/@scure/base": "2.2.0"
+    "**/@cosmjs/encoding/@scure/base": "2.2.0",
+    "@matrix-org/matrix-sdk-crypto-wasm": "https://github.com/ixofoundation/matrix-sdk-crypto-wasm/releases/download/v18.9.2-ixo.1/matrix-org-matrix-sdk-crypto-wasm-18.9.2-ixo.1.tgz",
+    "matrix-js-sdk": "https://github.com/ixofoundation/matrix-js-sdk/releases/download/v45.2.0-ixo.4/matrix-js-sdk-45.2.0-ixo.4.tgz"
   },
   "devDependencies": {
     "@netlify/plugin-lighthouse": "2.1.3",

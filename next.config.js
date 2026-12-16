@@ -50,6 +50,23 @@ const nextConfig = {
       use: ['@svgr/webpack'],
     });
 
+    // --- perf-matrix: Matrix crypto wasm without debug sections ---------------------------------
+    // The crypto wasm (@matrix-org/matrix-sdk-crypto-wasm, IXO build) ships a 2.6 MB `name`
+    // section that nothing reads at run time. The loader points the package's wasm URL at a
+    // stripped, validated copy (scripts/build/crypto-wasm-loader.js, wasm-strip.js).
+    if (!isServer) {
+      config.module.rules.push({
+        test: /[\\/]@matrix-org[\\/]matrix-sdk-crypto-wasm[\\/]index\.mjs$/,
+        use: [
+          {
+            loader: require.resolve('./scripts/build/crypto-wasm-loader.js'),
+            options: { cacheDir: require('path').join(__dirname, 'node_modules', '.cache', 'jambo-crypto-wasm') },
+          },
+        ],
+      });
+    }
+    // --- end perf-matrix -------------------------------------------------------------------------
+
     if (!isServer) {
       config.resolve.fallback = {
         ...config.resolve.fallback,
