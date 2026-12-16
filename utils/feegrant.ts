@@ -1,4 +1,5 @@
-import { createQueryClient, createRegistry } from '@ixo/impactxclient-sdk';
+import { createQueryClient } from '@ixo/impactxclient-sdk/queries';
+import { createRegistry } from '@ixo/impactxclient-sdk/stargate_client/customRegistries';
 import { Grant } from '@ixo/impactxclient-sdk/types/codegen/cosmos/feegrant/v1beta1/feegrant';
 import { Timestamp } from '@ixo/impactxclient-sdk/types/codegen/google/protobuf/timestamp';
 import { Coin } from '@cosmjs/proto-signing';

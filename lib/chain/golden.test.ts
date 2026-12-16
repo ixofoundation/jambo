@@ -47,13 +47,62 @@ const FIXTURE = path.join(__dirname, '__fixtures__', 'golden.json');
 const WRITE = process.env.GOLDEN_WRITE === '1';
 const golden: Record<string, unknown> = WRITE ? {} : JSON.parse(fs.readFileSync(FIXTURE, 'utf8'));
 
+/**
+ * Fields that SDK 3.x codecs (newer chain protos: claim deposits, disputes,
+ * collection members) ADD to decoded objects. They are absent on the wire for
+ * every message and answer Jambo deals with, so they decode to proto3 defaults.
+ * Such a field is ignored ONLY when the golden (old SDK) has no such key AND
+ * the new value is the proto3 default; any other difference fails. Bytes are
+ * always compared exactly.
+ */
+const FIELDS_ADDED_BY_SDK_3 = new Set([
+  'adjudicators',
+  'disputeDepositAmount',
+  'disputesAwarded',
+  'disputesDismissed',
+  'disputesOpen',
+  'evaluatorDepositRequired',
+  'flagged',
+  'flaggedActive',
+  'minDepositPeriod',
+  'penaltyAmountPerDispute',
+  'serviceAgentDepositRequired',
+  'memberAddress',
+]);
+
+function isProto3Default(v: unknown): boolean {
+  if (v === '' || v === 0 || v === false) return true;
+  if (Array.isArray(v)) return v.length === 0;
+  if (v && typeof v === 'object') {
+    const o = v as Record<string, unknown>;
+    if (o.$undefined === true) return true;
+    if ('$long' in o) return o.$long === '0';
+  }
+  return false;
+}
+
+function dropAddedDefaults(actual: unknown, expected: unknown): unknown {
+  if (Array.isArray(actual) && Array.isArray(expected)) return actual.map((a, i) => dropAddedDefaults(a, expected[i]));
+  if (actual && expected && typeof actual === 'object' && typeof expected === 'object' && !Array.isArray(actual)) {
+    const a = actual as Record<string, unknown>;
+    const e = expected as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(a)) {
+      if (!(k in e) && FIELDS_ADDED_BY_SDK_3.has(k) && isProto3Default(a[k])) continue;
+      out[k] = dropAddedDefaults(a[k], e[k]);
+    }
+    return out;
+  }
+  return actual;
+}
+
 function record(key: string, value: unknown) {
   if (WRITE) {
     golden[key] = value;
     return;
   }
   expect(golden, `golden key ${key} missing`).toHaveProperty([key]);
-  expect(value, key).toEqual(golden[key]);
+  expect(dropAddedDefaults(value, golden[key]), key).toEqual(golden[key]);
 }
 
 afterEach(() => vi.clearAllMocks());
@@ -106,6 +155,9 @@ function claimSubmitMsg() {
         {
           typeUrl: '/ixo.claims.v1beta1.MsgSubmitClaim',
           value: ixo.claims.v1beta1.MsgSubmitClaim.encode({
+            // SDK 3.x: a string field the 2.4.10 codec did not have; `encode` (no fromPartial)
+            // needs it set, and '' is not written, so the bytes are unchanged.
+            memberAddress: '',
             adminAddress: ADMIN,
             agentAddress: USER,
             agentDid: DID,
@@ -276,7 +328,22 @@ function stubNetwork(opts: {
   const captured: Captured = { simulateTxBytes: [], broadcast: [] };
   vi.mocked(net.createSigningClient).mockImplementation((async (_rpc: string, signer: any, _ignore: any, options: any) => {
     const client: any = await SigningStargateClient.offline(signer, { registry: createRegistry(), ...(options ?? {}) });
-    client.getSequence = async () => ({ accountNumber: ACCOUNT_NUMBER, sequence: SEQUENCE });
+    // The account comes from the stubbed auth query and goes through cosmjs's own
+    // getSequence/accountFromAny, so the number/bigint types are the installed cosmjs's.
+    client.forceGetQueryClient = () => ({
+      auth: {
+        account: async () => ({
+          typeUrl: '/cosmos.auth.v1beta1.BaseAccount',
+          value: cosmos.auth.v1beta1.BaseAccount.encode(
+            cosmos.auth.v1beta1.BaseAccount.fromPartial({
+              address: USER,
+              accountNumber: Long.fromNumber(ACCOUNT_NUMBER, true),
+              sequence: Long.fromNumber(SEQUENCE, true),
+            }),
+          ).finish(),
+        }),
+      },
+    });
     client.getChainId = async () => CHAIN_ID;
     client.simulate = async () => 150_000;
     client.broadcastTx = async (tx: Uint8Array, timeoutMs: unknown, pollMs: unknown) => {
@@ -516,6 +583,7 @@ const QUERY_ANSWERS: Record<string, { codec: any; partial: any }> = {
                 constraints: [
                   {
                     collectionId: '42',
+                    memberAddress: '',
                     agentQuota: Long.fromNumber(10, true),
                     maxAmount: [{ denom: 'uixo', amount: '5' }],
                     maxCw20Payment: [],

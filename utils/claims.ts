@@ -1,5 +1,5 @@
 import { BLOCKSYNC_URL, CHAIN_RPC_URL } from '@constants/common';
-import { createQueryClient } from '@ixo/impactxclient-sdk';
+import { createQueryClient } from '@ixo/impactxclient-sdk/queries';
 import { store } from '@store/index';
 import { setCollection, setCollections, clearCollections } from '@store/slices/collectionsSlice';
 import gqlQuery from './graphql';

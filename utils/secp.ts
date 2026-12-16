@@ -1,5 +1,5 @@
 import { AccountData, DirectSecp256k1HdWallet } from '@cosmjs/proto-signing';
-import { utils } from '@ixo/impactxclient-sdk';
+import { generateSecpDid } from '@ixo/impactxclient-sdk/utils/did';
 import { sha256, Secp256k1, Slip10, Slip10Curve, Bip39, EnglishMnemonic, stringToPath } from '@cosmjs/crypto';
 
 export type SecpClient = Awaited<ReturnType<typeof getSecpClient>>;
@@ -25,7 +25,7 @@ export const getSecpClient = async (mnemonic: string) => {
 
   const secpClient = {
     mnemonic,
-    did: utils.did.generateSecpDid(account!.address),
+    did: generateSecpDid(account!.address),
     baseAccount: account!,
 
     async getAccounts() {

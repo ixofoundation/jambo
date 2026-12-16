@@ -1,4 +1,8 @@
-import { createQueryClient, customMessages, ixo, utils } from '@ixo/impactxclient-sdk';
+import { MsgAddVerification, MsgCreateIidDocument, Verification } from '@ixo/impactxclient-sdk/codegen/ixo/iid/v1beta1/tx';
+import { VerificationMethod } from '@ixo/impactxclient-sdk/codegen/ixo/iid/v1beta1/types';
+import { createIidVerificationMethods } from '@ixo/impactxclient-sdk/messages/iid';
+import { createQueryClient } from '@ixo/impactxclient-sdk/queries';
+import { generateSecpDid } from '@ixo/impactxclient-sdk/utils/did';
 import { AccountData, OfflineSigner } from '@cosmjs/proto-signing';
 import base58 from 'bs58';
 
@@ -49,9 +53,9 @@ export async function createIidDocument(did: string, offlineSigner: OfflineSigne
       : undefined;
     const trx = {
       typeUrl: '/ixo.iid.v1beta1.MsgCreateIidDocument',
-      value: ixo.iid.v1beta1.MsgCreateIidDocument.fromPartial({
+      value: MsgCreateIidDocument.fromPartial({
         id: did,
-        verifications: customMessages.iid.createIidVerificationMethods({
+        verifications: createIidVerificationMethods({
           did: did,
           pubkey: pubkey,
           address: address,
@@ -90,7 +94,7 @@ export async function createIidDocumentIfNotExists({
   if (!address) {
     throw new Error('Address is required to generate DID and query or create iid document');
   }
-  const did = utils.did.generateSecpDid(address);
+  const did = generateSecpDid(address);
   const didExists = await checkIidDocumentExists(did);
   if (!didExists) {
     if (!offlineSigner?.getAccounts) {
@@ -119,11 +123,11 @@ export function buildAddEd25519VerificationMsg(did: string, publicKey: Uint8Arra
   const pubKeyBase58 = base58.encode(publicKey);
   return {
     typeUrl: '/ixo.iid.v1beta1.MsgAddVerification',
-    value: ixo.iid.v1beta1.MsgAddVerification.fromPartial({
+    value: MsgAddVerification.fromPartial({
       id: did,
-      verification: ixo.iid.v1beta1.Verification.fromPartial({
+      verification: Verification.fromPartial({
         relationships: ['authentication', 'assertionMethod'],
-        method: ixo.iid.v1beta1.VerificationMethod.fromPartial({
+        method: VerificationMethod.fromPartial({
           id: did + '#' + pubKeyBase58,
           type: 'Ed25519VerificationKey2018',
           publicKeyBase58: pubKeyBase58,

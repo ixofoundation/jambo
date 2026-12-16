@@ -1,4 +1,4 @@
-import { createQueryClient } from '@ixo/impactxclient-sdk';
+import { createQueryClient } from '@ixo/impactxclient-sdk/queries';
 
 import { CHAIN_RPC_URL } from '@constants/common';
 import { LEGACY_USDC_DENOMS, USDC_DENOM } from '@constants/usdc';

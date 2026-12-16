@@ -1,7 +1,8 @@
 import { useState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/router';
 import { GrantAuthorization } from '@ixo/impactxclient-sdk/types/codegen/cosmos/authz/v1beta1/authz';
-import { createQueryClient, createRegistry } from '@ixo/impactxclient-sdk';
+import { createQueryClient } from '@ixo/impactxclient-sdk/queries';
+import { createRegistry } from '@ixo/impactxclient-sdk/stargate_client/customRegistries';
 import { createMatrixBidBotClient } from '@ixo/matrixclient-sdk';
 
 import { fetchCollectionByCollectionId, fetchClaimsByCollectionId } from '@utils/claims';
