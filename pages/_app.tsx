@@ -3,7 +3,9 @@ import type { AppProps } from 'next/app';
 import '@styles/globals.scss';
 import '@styles/variables.scss';
 import 'react-toastify/dist/ReactToastify.css';
-import 'maplibre-gl/dist/maplibre-gl.css';
+// maplibre's stylesheet (70 kB) loads with the map (lib/here/HereMap.tsx),
+// not on every page. Only the map's own small global rules stay here: Next 12
+// accepts a project's global CSS from this file only.
 import '../lib/here/here-map.css';
 import { ReduxProvider } from '@store/provider';
 import { ThemeProvider } from '@providers/theme';
