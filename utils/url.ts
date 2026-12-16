@@ -107,12 +107,9 @@ export function getCachedTemplate(
 
 export const getAdditionalInfo = async (url: string, tag?: string) => {
   const cleanUrl = cleanUrlString(url);
-  const res = await fetch(cleanUrl, {
-    method: 'GET',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-  });
+  // No headers: a GET has no body, and a Content-Type here made every profile
+  // and template host answer a CORS preflight first.
+  const res = await fetch(cleanUrl, { method: 'GET' });
   if (!res.ok) {
     console.error(res);
     throw new Error(res.statusText || `Request failed with status ${res.status}`);
