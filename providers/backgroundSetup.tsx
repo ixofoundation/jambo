@@ -24,6 +24,7 @@ import { initialiseDehydrationIfEnabled } from '@utils/dehydration';
 import { secret } from '@utils/secrets';
 import { secureLoad, secureReset } from '@utils/storage';
 import { activateDeckPrefs, hydrateDeckPrefsFromMatrix, prefetchDeckPrefs } from '@utils/deckPrefs';
+import { loadMatrixRuntime } from 'lib/matrix/runtimeLoader';
 import { HTTP_API_EVENT_SESSION_LOGGED_OUT } from 'lib/matrix/sdkConstants';
 import { initLocalCurrency } from '@utils/localCurrency';
 import { fetchMatrixProfile } from '@providers/auth';
@@ -427,6 +428,9 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
       setStatusMessage('Connecting to Data Store...');
       setError(null);
       setErrorDetails(null);
+      // Fresh login starts at once: fetch the Matrix runtime chunk while the lock and the local
+      // reset run (a failed download is retried below and reported like any start error).
+      loadMatrixRuntime().catch(() => undefined);
 
       try {
         if (!(await acquireSessionLock(handleLockLost))) {
@@ -442,6 +446,10 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
         await resetLocalMatrixSession();
         if (!isCurrent()) return;
 
+        const runtime = await loadMatrixRuntime();
+        if (!isCurrent()) return;
+        // Download and compile the crypto wasm while the login request runs.
+        runtime.preloadCryptoWasm();
         setStatusMessage('Logging in to Data Store...');
         await mxLogin({ homeServerUrl, username: auth.matrixUserId!, password: mxPassword });
         if (!isCurrent()) return;
