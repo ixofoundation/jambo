@@ -52,8 +52,15 @@ import {
   CLAIM_CHECK_FAILED,
   CLAIM_CHECKING_LABEL,
   CLAIM_NOT_CONFIRMED_ON_OPEN,
+  CLAIM_OFFER_RESEND,
+  CLAIM_OFFER_RESEND_BUTTON,
+  CLAIM_OFFER_RESEND_TITLE,
+  CLAIM_SENT_EARLIER,
+  isClaimSubmitNotice,
   loadPendingClaim,
   submitClaimOnce,
+  submittedClaimOf,
+  submittedDraftsKey,
 } from '@utils/claimSubmission';
 import { type KycPrefill, loadApprovePaymentIdentity } from '@utils/kycPrefill';
 import { baseToDisplay, denomDisplay, displayToBase } from '@utils/denomAmount';
@@ -136,6 +143,12 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
   const surveyHasChangesRef = useRef(false);
   // Set when the form is left after finding its claim already on chain: no draft is saved after that.
   const leavingRef = useRef(false);
+  // The draft's id (claimDraftsSlice), to see that another tab already submitted this draft.
+  const draftIdRef = useRef<string | undefined>(undefined);
+  // True while this tab submits; set when the person chose to send the earlier answers again.
+  const inFlightRef = useRef(false);
+  const resendEarlierRef = useRef(false);
+  const [offerResend, setOfferResend] = useState(false);
   const baseClaimCIDRef = useRef<string | null>(null);
   const subclaimBlockReasonRef = useRef<typeof subclaimBlockReason>(null);
   const requiresBaseClaimRef = useRef(false);
@@ -174,6 +187,7 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
   const collectionUrl = closeUrl ?? `/entities/${entityDid}/claimCollections/${collectionId}`;
 
   const hasDraft = !!draft && draft.surveyMode === surveyMode;
+  draftIdRef.current = hasDraft ? draft?.draftId : undefined;
 
   // SurveyJS code: requested on mount, in parallel with the template request in loadForm().
   // Set exactly once, so the survey model below is built once and never replaced.
@@ -256,8 +270,32 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
   // The form opens while a submission may be on its way (the app was closed or reloaded after it was
   // sent): first find out what happened to it (utils/claimSubmission). The overlay keeps Submit out
   // of reach meanwhile; Submit checks again in any case.
+  // This draft was submitted in another tab: say so and leave, instead of sending it again.
+  function leaveAsSubmitted() {
+    leavingRef.current = true;
+    dispatch(clearDraft(collectionId));
+    toast.success(CLAIM_ALREADY_SUBMITTED);
+    router.push(collectionUrl);
+  }
   useEffect(() => {
     if (surveyMode !== 'claim' || !address) return;
+    if (submittedClaimOf(collectionId, address, draftIdRef.current)) {
+      leaveAsSubmitted();
+      return;
+    }
+    const key = submittedDraftsKey(collectionId);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== key || inFlightRef.current || leavingRef.current) return;
+      if (submittedClaimOf(collectionId, address, draftIdRef.current)) leaveAsSubmitted();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [address]);
+
+  useEffect(() => {
+    if (surveyMode !== 'claim' || !address) return;
+    if (submittedClaimOf(collectionId, address, draftIdRef.current)) return;
     const pending = loadPendingClaim(collectionId, address);
     if (!pending) return;
     // A sub-claim keeps the base claim it was signed with, so its answers stay the ones signed.
@@ -789,6 +827,9 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
       }
 
       async function submitForm(sender: any) {
+        inFlightRef.current = true;
+        const resendEarlier = resendEarlierRef.current;
+        resendEarlierRef.current = false;
         model.onCompleting.remove(preventComplete);
         model.onCompleting.add(holdWhileSubmitting);
         model.completeText = 'Submitting...';
@@ -820,6 +861,8 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
               collectionId,
               address,
               answersHash: answersFingerprint(answersToKeep(sender.data)),
+              draftId: draftIdRef.current,
+              resendEarlier,
               onChecking: () => setSubmitting({ active: true, label: CLAIM_CHECKING_LABEL }),
               newClaim: async () => {
                 const gate = subclaimGateMessage();
@@ -898,8 +941,10 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
               // Fire-and-forget: nudges the worker to refresh the new linkage's status against the chain
               refreshClaimStatus(baseClaim);
             }
-            // Found already on chain with other answers than the ones on screen: say which were sent.
-            if (result.already && result.answersChanged) toast.success(CLAIM_ALREADY_SUBMITTED_EARLIER);
+            // Say which answers were sent when they are not the ones on screen.
+            if (result.otherTab) toast.success(CLAIM_ALREADY_SUBMITTED);
+            else if (result.already && result.answersChanged) toast.success(CLAIM_ALREADY_SUBMITTED_EARLIER);
+            else if (result.answersChanged) toast.success(CLAIM_SENT_EARLIER);
           }
           // Success — clear draft and navigate back
           setSubmitting({ active: false, label: '' });
@@ -917,12 +962,15 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
             });
           }
           setSubmitting({ active: false, label: '' });
-          toast.error((err as Error).message);
+          // Changed answers and the earlier claim has not arrived: offer to send it again (dialog).
+          if (isClaimSubmitNotice(err) && err.kind === 'offer_resend') setOfferResend(true);
+          else toast.error((err as Error).message);
           console.error('error', err);
           model.completeText = 'Try again';
           model.onCompleting.remove(holdWhileSubmitting);
           model.onCompleting.add(preventComplete);
         } finally {
+          inFlightRef.current = false;
           releaseReload();
         }
       }
@@ -1359,6 +1407,83 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
               to { transform: rotate(360deg); }
             }
           `}</style>
+        </div>
+      )}
+
+      {/* Changed answers while the earlier claim has not arrived: send the earlier answers again? */}
+      {offerResend && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1200,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: 'rgba(0, 0, 0, 0.6)',
+            backdropFilter: 'blur(4px)',
+          }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setOfferResend(false);
+          }}
+        >
+          <div
+            role='dialog'
+            aria-label={CLAIM_OFFER_RESEND_TITLE}
+            style={{
+              width: '100%',
+              maxWidth: '300px',
+              margin: '0 20px',
+              borderRadius: '14px',
+              backgroundColor: 'var(--bg-secondary)',
+              overflow: 'hidden',
+            }}
+          >
+            <div style={{ padding: '20px 20px 16px', textAlign: 'center' }}>
+              <p style={{ margin: '0 0 4px', fontSize: '16px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                {CLAIM_OFFER_RESEND_TITLE}
+              </p>
+              <p style={{ margin: 0, fontSize: '14px', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                {CLAIM_OFFER_RESEND}
+              </p>
+            </div>
+            <div style={{ borderTop: '1px solid var(--border-color)' }}>
+              <button
+                onClick={() => {
+                  setOfferResend(false);
+                  resendEarlierRef.current = true;
+                  survey?.completeLastPage();
+                }}
+                style={{
+                  width: '100%',
+                  padding: '14px',
+                  border: 'none',
+                  borderBottom: '1px solid var(--border-color)',
+                  backgroundColor: 'transparent',
+                  cursor: 'pointer',
+                  fontSize: '15px',
+                  fontWeight: 500,
+                  color: 'var(--accent-color)',
+                }}
+              >
+                {CLAIM_OFFER_RESEND_BUTTON}
+              </button>
+              <button
+                onClick={() => setOfferResend(false)}
+                style={{
+                  width: '100%',
+                  padding: '14px',
+                  border: 'none',
+                  backgroundColor: 'transparent',
+                  cursor: 'pointer',
+                  fontSize: '15px',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                Not now
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
