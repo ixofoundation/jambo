@@ -26,10 +26,11 @@ import { encrypt, decrypt } from './encryption';
 function pinIv(hex: string) {
   const iv = Uint8Array.from(Buffer.from(hex, 'hex'));
   fixed.iv = iv;
-  vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation(<T extends ArrayBufferView | null>(array: T) => {
-    new Uint8Array((array as ArrayBufferView).buffer, (array as ArrayBufferView).byteOffset, 16).set(iv);
+  const fill = (array: ArrayBufferView | null) => {
+    if (array) new Uint8Array(array.buffer, array.byteOffset, 16).set(iv);
     return array;
-  });
+  };
+  vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation(fill as typeof globalThis.crypto.getRandomValues);
 }
 
 /** The original decrypt, on node:crypto: proves new output stays readable by old code. */
