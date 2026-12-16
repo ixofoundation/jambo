@@ -43,7 +43,7 @@ export function gqlGetUrl(endpoint: string, query: string, variables?: Record<st
   return url.length <= GQL_GET_MAX_URL_LENGTH ? url : null;
 }
 
-type GetOutcome<T> = { ok: true; data: T } | { ok: false; unsupported: boolean };
+type GetOutcome<T> = { ok: true; data: T } | { ok: false; unsupported: boolean; threw?: boolean };
 
 async function gqlGet<T>(url: string): Promise<GetOutcome<T>> {
   let response: Response;
@@ -51,9 +51,10 @@ async function gqlGet<T>(url: string): Promise<GetOutcome<T>> {
     // No headers at all: a "simple" CORS request, so no preflight.
     response = await fetch(url, { method: 'GET', cache: 'no-cache', redirect: 'error' });
   } catch {
-    // Network error, CORS refusal or a redirect: POST this one; do not give up
-    // on GET for a single transient failure.
-    return { ok: false, unsupported: false };
+    // Network error, CORS refusal or a redirect (an API without GET support
+    // answers 301): fetch cannot tell these apart. POST this one; if that POST
+    // works, the host is up and GET is the problem (see gqlQuery).
+    return { ok: false, unsupported: false, threw: true };
   }
   // A gateway error (e.g. an HTML 502 during a deploy) says nothing about GET.
   if (response.status >= 500) return { ok: false, unsupported: false };
@@ -75,12 +76,14 @@ export default async function gqlQuery<TReturn>(
 ): IRequestResult<TReturn> {
   const endpoint = cleanUrlString(url + '/graphql');
   try {
+    let getThrew = false;
     if (!gqlGetUnsupported) {
       const getUrl = gqlGetUrl(endpoint, query, variables);
       if (getUrl) {
         const got = await gqlGet<TReturn>(getUrl);
         if (got.ok) return { data: got.data };
         if (got.unsupported) gqlGetUnsupported = true;
+        getThrew = !!got.threw;
       }
     }
     const response = await fetch(endpoint, {
@@ -88,6 +91,9 @@ export default async function gqlQuery<TReturn>(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(variables ? { query, variables } : { query }),
     });
+    // GET failed at the network level but POST to the same host answered:
+    // GET is what does not work here, so stop paying for a failing request.
+    if (getThrew) gqlGetUnsupported = true;
     const data = (await response.json()) as TReturn;
 
     return { data };
