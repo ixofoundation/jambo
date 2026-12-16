@@ -25,6 +25,7 @@ import { fetchCollectionByCollectionId } from '@utils/claims';
 import { mintVfsInvocation } from '@utils/ucanVfs';
 
 import { tusUploadToVfs, VFS_SINGLE_SHOT_MAX_BYTES } from './tusUpload';
+import { withReloadHeld } from 'lib/chunkRecovery';
 
 /** The UCAN resource scoping a token to ONE collection's evidence lane. */
 export function claimsLaneResource(entityDid: string, collectionId: string): string {
@@ -147,6 +148,15 @@ function resumableUpload(file: File | Blob, path: string, resource: string, did:
  * Small files go single-shot; large files (video) go over resumable tus.
  */
 export async function uploadClaimFileToVfs(
+  file: File | Blob,
+  collectionId: string,
+  did: string,
+): Promise<{ file: File | Blob; content: string }> {
+  // An evidence upload in flight is not restored from the draft: never reloaded by chunk recovery.
+  return withReloadHeld(() => uploadClaimFileToVfsNow(file, collectionId, did));
+}
+
+async function uploadClaimFileToVfsNow(
   file: File | Blob,
   collectionId: string,
   did: string,

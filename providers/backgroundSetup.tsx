@@ -25,6 +25,7 @@ import { secret } from '@utils/secrets';
 import { secureLoad, secureReset } from '@utils/storage';
 import { activateDeckPrefs, hydrateDeckPrefsFromMatrix, prefetchDeckPrefs } from '@utils/deckPrefs';
 import { loadMatrixRuntime } from 'lib/matrix/runtimeLoader';
+import { withReloadHeld } from 'lib/chunkRecovery';
 import { HTTP_API_EVENT_SESSION_LOGGED_OUT } from 'lib/matrix/sdkConstants';
 import { initLocalCurrency } from '@utils/localCurrency';
 import { fetchMatrixProfile } from '@providers/auth';
@@ -423,7 +424,12 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
       }
     }
 
-    async function setupMatrix(mnemonic: string) {
+    // Fresh login sets up encryption: never reloaded by chunk recovery while it runs.
+    function setupMatrix(mnemonic: string) {
+      return withReloadHeld(() => setupMatrixNow(mnemonic));
+    }
+
+    async function setupMatrixNow(mnemonic: string) {
       setStatus('running');
       setStatusMessage('Connecting to Data Store...');
       setError(null);
