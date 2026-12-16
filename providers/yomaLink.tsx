@@ -3,7 +3,6 @@ import { useRouter } from 'next/router';
 
 import { useAuth } from '@hooks/useAuth';
 import { successToast } from '@components/Toast/Toast';
-import { bindLink, getLinkStatus } from 'lib/yomaSync/client';
 import { track } from 'lib/analytics/client';
 import { AnalyticsEvents } from 'lib/analytics/events';
 import {
@@ -77,6 +76,8 @@ export const YomaLinkProvider = ({ children }: HTMLAttributes<HTMLDivElement>) =
         // rate-limited auth-hub read (email, or phone for a phone-only Yoma
         // account) only while the worker has no verified contact for this DID.
         if (!link?.yomaId) {
+          // The worker client (UCAN minting) loads only when the network is needed.
+          const { bindLink, getLinkStatus } = await import('lib/yomaSync/client');
           const status = await getLinkStatus(did);
           link = status;
           // Bind while the worker has no verified contact for this DID (the
