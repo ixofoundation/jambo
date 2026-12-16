@@ -128,10 +128,11 @@ export async function hubCredentialsBearer(userDid: string, path: string): Promi
   if (!mnemonic || !userDid.startsWith('did:ixo:') || !address) {
     throw new HubCredentialsError('unauthorized', 'Signing key not available: please sign in again');
   }
+  // Loaded on first use: this module is reachable from the app shell (sign-out clears its cache).
+  // Before the clock read: the token lives 120 s from `now`, and a slow download must not eat it.
+  const { createInvocation, serializeInvocation, signerFromMnemonic } = await import('./hubUcan');
   const audience = await resolveHubDid();
   const now = await serverNowSeconds();
-  // Loaded on first use: this module is reachable from the app shell (sign-out clears its cache).
-  const { createInvocation, serializeInvocation, signerFromMnemonic } = await import('./hubUcan');
   try {
     // Trimmed as the hub does before deriving the on-chain key (see utils/ucanDelegation.ts).
     const { signer } = await signerFromMnemonic(String(mnemonic).trim(), userDid as SupportedDID);
