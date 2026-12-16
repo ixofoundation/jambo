@@ -62,6 +62,16 @@ function whenIdleAfterPaint(cb: () => void) {
   }
 }
 
+/**
+ * Whether a re-attach may wait for idle: only the first attempt of a page, and only while nobody
+ * waits for the Data Store. React runs a screen's mount effects before this provider's, so a
+ * screen that awaits the client on mount (awaitCompletion) is already waiting when the re-attach
+ * is set up, before the deferred start exists for it to call.
+ */
+export function mayDeferReattach(s: { firstAttempt: boolean; waiting: number }): boolean {
+  return s.firstAttempt && s.waiting === 0;
+}
+
 export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ children }) => {
   const auth = useAuth();
   const router = useRouter();
@@ -286,7 +296,7 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
     const isCurrent = () => attempt === attemptRef.current;
     setLockConflict(false);
     // Only the first re-attach of a page waits for idle; Retry and "Use here" start at once.
-    const deferReattach = retryCount === 0;
+    const deferReattach = mayDeferReattach({ firstAttempt: retryCount === 0, waiting: awaitersRef.current.length });
     startNowRef.current = null;
 
     // Data Store tokens saved for a different account than the one signed in (a previous learner
