@@ -26,6 +26,8 @@ const KEY_PREFIX = 'yoma_deck_';
 const SKIPPED_BASE = `${KEY_PREFIX}skipped`;
 const SAVED_BASE = `${KEY_PREFIX}saved`;
 const TUTORIAL_BASE = `${KEY_PREFIX}tutorial_done`;
+/** Choices not yet written to Matrix, in order (survives a closed page; cleared with the prefix). */
+const PENDING_BASE = `${KEY_PREFIX}pending`;
 /** Pre-namespacing key names (pre-Matrix builds) — migrated once, then removed. */
 const LEGACY_KEYS: Array<[legacy: string, base: string]> = [
   ['yoma_deck_skipped', SKIPPED_BASE],
@@ -47,11 +49,19 @@ interface DeckAccountDataV1 {
 
 const EMPTY: DeckPrefs = { saved: [], skipped: [], tutorialDone: false };
 
+/** One local choice, replayed on top of the server value until Matrix has it. */
+type PendingOp = { op: 'save' | 'skip' | 'restore'; id: string } | { op: 'restoreAllSkipped' } | { op: 'tutorial' };
+
 let address: string | null = null;
 let loaded = false;
 let prefs: DeckPrefs = EMPTY;
-/** Local mutations not yet written to Matrix. */
+/** Local mutations not yet written to Matrix (or Matrix has no value yet: seed it). */
 let dirty = false;
+/** The choices behind `dirty`, saved per account so a page closed before the write keeps them. */
+let pending: PendingOp[] = [];
+/** The newest server value seen this session (early read or hydration) and its `updatedAt`. */
+let lastServer: DeckPrefs | null = null;
+let lastServerUpdatedAt = 0;
 
 let mxClient: MatrixClient | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
@@ -116,12 +126,67 @@ function notify(): void {
   });
 }
 
+function isPendingOp(x: unknown): x is PendingOp {
+  if (!x || typeof x !== 'object') return false;
+  const o = x as { op?: unknown; id?: unknown };
+  if (o.op === 'restoreAllSkipped' || o.op === 'tutorial') return true;
+  return (o.op === 'save' || o.op === 'skip' || o.op === 'restore') && typeof o.id === 'string';
+}
+
+function readPending(): PendingOp[] {
+  if (typeof window === 'undefined' || !address) return [];
+  try {
+    const raw = window.localStorage.getItem(storageKey(PENDING_BASE));
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter(isPendingOp) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writePending(): void {
+  if (typeof window === 'undefined' || !address) return;
+  try {
+    if (pending.length) window.localStorage.setItem(storageKey(PENDING_BASE), JSON.stringify(pending));
+    else window.localStorage.removeItem(storageKey(PENDING_BASE));
+  } catch {
+    // best-effort
+  }
+}
+
+function applyOp(p: DeckPrefs, o: PendingOp): DeckPrefs {
+  switch (o.op) {
+    case 'save':
+      return { ...p, saved: Array.from(new Set([...p.saved, o.id])) };
+    case 'skip':
+      return { ...p, skipped: Array.from(new Set([...p.skipped, o.id])) };
+    case 'restore':
+      return { ...p, saved: p.saved.filter((x) => x !== o.id), skipped: p.skipped.filter((x) => x !== o.id) };
+    case 'restoreAllSkipped':
+      return { ...p, skipped: [] };
+    case 'tutorial':
+      return { ...p, tutorialDone: true };
+  }
+}
+
+/**
+ * The server value with this device's unwritten choices replayed on top, in order (so an undo
+ * stays undone); a card both saved and passed stays saved, as before.
+ */
+function withPendingOn(remote: DeckPrefs): DeckPrefs {
+  const next = pending.reduce(applyOp, remote);
+  const savedSet = new Set(next.saved);
+  return { ...next, skipped: next.skipped.filter((x) => !savedSet.has(x)) };
+}
+
 function loadFromStorage(): void {
   prefs = {
     saved: readList(storageKey(SAVED_BASE)),
     skipped: readList(storageKey(SKIPPED_BASE)),
     tutorialDone: readFlag(storageKey(TUTORIAL_BASE)),
   };
+  pending = readPending();
+  dirty = pending.length > 0;
   loaded = true;
 }
 
@@ -159,6 +224,8 @@ export function activateDeckPrefs(nextAddress: string | null | undefined): void 
     }
   }
   generation += 1;
+  lastServer = null;
+  lastServerUpdatedAt = 0;
   loadFromStorage();
   notify();
 }
@@ -192,8 +259,17 @@ export const isDeckTutorialDone = (): boolean => {
  */
 export const isDeckPrefsHydrated = (): boolean => hydrated || earlyApplied;
 
-function commit(next: DeckPrefs): void {
-  prefs = next;
+/**
+ * Whether Matrix hydration itself has settled (the Data Store is up or has failed). The early
+ * read opens the deck (`isDeckPrefsHydrated`) but does not count here, so a Data Store that then
+ * fails is still reported (useVaultGate `failed`).
+ */
+export const isDeckPrefsMatrixHydrated = (): boolean => hydrated;
+
+function commit(op: PendingOp): void {
+  prefs = applyOp(prefs, op);
+  pending = [...pending, op];
+  writePending();
   mirrorToStorage();
   schedulePersist();
   notify();
@@ -201,37 +277,33 @@ function commit(next: DeckPrefs): void {
 
 export function skipCard(id: string): string[] {
   ensureLoaded();
-  commit({ ...prefs, skipped: Array.from(new Set([...prefs.skipped, id])) });
+  commit({ op: 'skip', id });
   return prefs.skipped;
 }
 
 export function saveCard(id: string): string[] {
   ensureLoaded();
-  commit({ ...prefs, saved: Array.from(new Set([...prefs.saved, id])) });
+  commit({ op: 'save', id });
   return prefs.saved;
 }
 
 /** Bring a card back into the deck from either stack. */
 export function restoreCard(id: string): { saved: string[]; skipped: string[] } {
   ensureLoaded();
-  commit({
-    ...prefs,
-    saved: prefs.saved.filter((x) => x !== id),
-    skipped: prefs.skipped.filter((x) => x !== id),
-  });
+  commit({ op: 'restore', id });
   return { saved: prefs.saved, skipped: prefs.skipped };
 }
 
 export function restoreAllSkipped(): string[] {
   ensureLoaded();
-  commit({ ...prefs, skipped: [] });
+  commit({ op: 'restoreAllSkipped' });
   return prefs.skipped;
 }
 
 export function setDeckTutorialDone(): void {
   ensureLoaded();
   if (prefs.tutorialDone) return;
-  commit({ ...prefs, tutorialDone: true });
+  commit({ op: 'tutorial' });
 }
 
 // ---------------------------------------------------------------------------
@@ -242,13 +314,17 @@ function sanitizeRemote(raw: unknown): DeckPrefs | null {
   if (!raw || typeof raw !== 'object') return null;
   const deck = (raw as { deck?: unknown }).deck;
   if (!deck || typeof deck !== 'object') return null;
-  const list = (v: unknown): string[] =>
-    Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
   const d = deck as Record<string, unknown>;
   return { saved: list(d.saved), skipped: list(d.skipped), tutorialDone: d.tutorialDone === true };
 }
 
 const samePrefs = (a: DeckPrefs, b: DeckPrefs): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+function remoteUpdatedAt(raw: unknown): number {
+  const t = raw && typeof raw === 'object' ? (raw as { updatedAt?: unknown }).updatedAt : undefined;
+  return typeof t === 'number' && Number.isFinite(t) ? t : 0;
+}
 
 function applyRemote(remote: DeckPrefs): void {
   if (samePrefs(prefs, remote)) return;
@@ -275,6 +351,9 @@ export async function flushDeckPrefs(): Promise<void> {
   const client = mxClient;
   if (!client || !dirty) return;
   dirty = false;
+  // The choices this write carries; later ones stay pending for the next write.
+  const written = pending.length;
+  const startedAt = generation;
   try {
     // Spread the existing content so sibling keys survive — a future client's
     // `v2` must never be dropped by this client's v1 write.
@@ -284,6 +363,12 @@ export async function flushDeckPrefs(): Promise<void> {
       updatedAt: Date.now(),
     };
     await client.setAccountData(cons.IN_IXO_YOMA_PREFERENCES, { ...existing, v1 });
+    if (generation === startedAt) {
+      pending = pending.slice(written);
+      writePending();
+      lastServer = v1.deck;
+      lastServerUpdatedAt = Math.max(lastServerUpdatedAt, v1.updatedAt);
+    }
   } catch (err) {
     dirty = true; // retried on the next mutation or flush
     console.warn('Deck prefs Matrix persist failed:', err);
@@ -322,10 +407,16 @@ export async function hydrateDeckPrefsFromMatrix(client: MatrixClient): Promise<
       });
     }
 
-    const content = client.getAccountData(cons.IN_IXO_YOMA_PREFERENCES)?.getContent() as
-      | { v1?: unknown }
-      | undefined;
-    const remote = sanitizeRemote(content?.v1);
+    const content = client.getAccountData(cons.IN_IXO_YOMA_PREFERENCES)?.getContent() as { v1?: unknown } | undefined;
+    let remote = sanitizeRemote(content?.v1);
+    const updatedAt = remoteUpdatedAt(content?.v1);
+    // The client resolves on its first PREPARED, which may come from its saved sync: a value
+    // older than the one the early read already showed waits for the live sync instead.
+    if (lastServer && (!remote || updatedAt < lastServerUpdatedAt)) remote = lastServer;
+    else if (remote) {
+      lastServer = remote;
+      lastServerUpdatedAt = Math.max(lastServerUpdatedAt, updatedAt);
+    }
 
     if (!remote) {
       dirty = true;
@@ -334,13 +425,7 @@ export async function hydrateDeckPrefsFromMatrix(client: MatrixClient): Promise<
     }
 
     if (dirty) {
-      const saved = Array.from(new Set([...remote.saved, ...prefs.saved]));
-      const savedSet = new Set(saved);
-      prefs = {
-        saved,
-        skipped: Array.from(new Set([...remote.skipped, ...prefs.skipped])).filter((x) => !savedSet.has(x)),
-        tutorialDone: remote.tutorialDone || prefs.tutorialDone,
-      };
+      prefs = withPendingOn(remote);
       mirrorToStorage();
       notify();
       await flushDeckPrefs();
@@ -424,15 +509,12 @@ export async function prefetchDeckPrefs(opts: {
 
   const remote = sanitizeRemote((content as { v1?: unknown } | null)?.v1);
   if (!remote) return false;
+  lastServer = remote;
+  lastServerUpdatedAt = Math.max(lastServerUpdatedAt, remoteUpdatedAt((content as { v1?: unknown } | null)?.v1));
 
   if (dirty) {
-    const saved = Array.from(new Set([...remote.saved, ...prefs.saved]));
-    const savedSet = new Set(saved);
-    prefs = {
-      saved,
-      skipped: Array.from(new Set([...remote.skipped, ...prefs.skipped])).filter((x) => !savedSet.has(x)),
-      tutorialDone: remote.tutorialDone || prefs.tutorialDone,
-    };
+    // This device's unwritten choices (also from an earlier visit) on top of the server value.
+    prefs = withPendingOn(remote);
     mirrorToStorage();
   } else if (!samePrefs(prefs, remote)) {
     prefs = remote;
@@ -454,6 +536,9 @@ export function clearDeckPrefsStorage(): void {
     persistTimer = null;
   }
   dirty = false;
+  pending = [];
+  lastServer = null;
+  lastServerUpdatedAt = 0;
   if (mxClient) {
     mxClient.removeListener(CLIENT_EVENT_ACCOUNT_DATA, onAccountData);
     mxClient = null;
