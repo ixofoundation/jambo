@@ -30,7 +30,7 @@ let deck: DeckModule;
 let fetchMock: ReturnType<typeof vi.fn>;
 
 const json = (status: number, body: unknown) =>
-  ({ ok: status >= 200 && status < 300, status, json: async () => body }) as unknown as Response;
+  ({ ok: status >= 200 && status < 300, status, json: async () => body } as unknown as Response);
 const remoteBody = (v1: unknown) => ({ v1 });
 const opts = (over: Partial<Parameters<DeckModule['prefetchDeckPrefs']>[0]> = {}) => ({
   baseUrl: BASE,
@@ -76,7 +76,9 @@ describe('prefetchDeckPrefs (early, read-only account-data read)', () => {
     vi.resetModules();
     deck = await import('./deckPrefs');
     deck.activateDeckPrefs(ADDRESS);
-    fetchMock.mockResolvedValue(json(200, remoteBody({ deck: { saved: ['s1'], skipped: ['k1'], tutorialDone: true } })));
+    fetchMock.mockResolvedValue(
+      json(200, remoteBody({ deck: { saved: ['s1'], skipped: ['k1'], tutorialDone: true } })),
+    );
 
     expect(deck.isDeckPrefsHydrated()).toBe(false);
     await expect(deck.prefetchDeckPrefs(opts())).resolves.toBe(true);
@@ -95,7 +97,9 @@ describe('prefetchDeckPrefs (early, read-only account-data read)', () => {
 
   it('unions unsaved local choices, never writes, and hydration writes them back later', async () => {
     deck.saveCard('mine');
-    fetchMock.mockResolvedValue(json(200, remoteBody({ deck: { saved: ['s1'], skipped: ['mine', 'k1'], tutorialDone: false } })));
+    fetchMock.mockResolvedValue(
+      json(200, remoteBody({ deck: { saved: ['s1'], skipped: ['mine', 'k1'], tutorialDone: false } })),
+    );
 
     await expect(deck.prefetchDeckPrefs(opts())).resolves.toBe(true);
     expect(deck.getSaved().sort()).toEqual(['mine', 's1']);
@@ -111,7 +115,7 @@ describe('prefetchDeckPrefs (early, read-only account-data read)', () => {
     expect(written.sort()).toEqual(['mine', 's1']);
   });
 
-  it('404 (no value yet) keeps today\'s path: gate stays closed, nothing changes', async () => {
+  it("404 (no value yet) keeps today's path: gate stays closed, nothing changes", async () => {
     deck.setDeckTutorialDone();
     const before = { saved: deck.getSaved(), skipped: deck.getSkipped(), t: deck.isDeckTutorialDone() };
     fetchMock.mockResolvedValue(json(404, { errcode: 'M_NOT_FOUND' }));
@@ -120,7 +124,7 @@ describe('prefetchDeckPrefs (early, read-only account-data read)', () => {
     expect({ saved: deck.getSaved(), skipped: deck.getSkipped(), t: deck.isDeckTutorialDone() }).toEqual(before);
   });
 
-  it('a network error or a 401/500 keeps today\'s path', async () => {
+  it("a network error or a 401/500 keeps today's path", async () => {
     fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
     await expect(deck.prefetchDeckPrefs(opts())).resolves.toBe(false);
     fetchMock.mockResolvedValueOnce(json(401, { errcode: 'M_UNKNOWN_TOKEN' }));
@@ -130,7 +134,7 @@ describe('prefetchDeckPrefs (early, read-only account-data read)', () => {
     expect(deck.isDeckPrefsHydrated()).toBe(false);
   });
 
-  it('an invalid value (no v1 / malformed) keeps today\'s path', async () => {
+  it("an invalid value (no v1 / malformed) keeps today's path", async () => {
     fetchMock.mockResolvedValueOnce(json(200, { v2: { anything: true } }));
     await expect(deck.prefetchDeckPrefs(opts())).resolves.toBe(false);
     fetchMock.mockResolvedValueOnce(json(200, remoteBody({ notDeck: 1 })));
@@ -199,5 +203,85 @@ describe('prefetchDeckPrefs (early, read-only account-data read)', () => {
     expect(deck.isDeckPrefsHydrated()).toBe(true);
     deck.clearDeckPrefsStorage();
     expect(deck.isDeckPrefsHydrated()).toBe(false);
+  });
+});
+
+/** Review finding 1: choices made while the deck shows the early value, before the Data Store is up. */
+describe('choices made before the Data Store is attached', () => {
+  const server = (saved: string[], skipped: string[], updatedAt = 100) =>
+    remoteBody({ deck: { saved, skipped, tutorialDone: true }, updatedAt });
+  async function reopen() {
+    vi.resetModules();
+    deck = await import('./deckPrefs');
+    deck.activateDeckPrefs(ADDRESS);
+  }
+
+  it('(a) survive closing the page: reopened, the early read keeps them and hydration writes them', async () => {
+    fetchMock.mockResolvedValue(json(200, server(['A'], ['B', 'C'])));
+    await deck.prefetchDeckPrefs(opts());
+    deck.skipCard('NEW1');
+    deck.saveCard('NEW2');
+    // The page closes here: no client was ever attached, nothing was written.
+    await reopen();
+    await expect(deck.prefetchDeckPrefs(opts())).resolves.toBe(true);
+    expect(deck.getSaved().sort()).toEqual(['A', 'NEW2']);
+    expect(deck.getSkipped().sort()).toEqual(['B', 'C', 'NEW1']);
+
+    const client = fakeClient(server(['A'], ['B', 'C']));
+    await deck.hydrateDeckPrefsFromMatrix(client as any);
+    expect(client.setAccountData).toHaveBeenCalledTimes(1);
+    const w = (client.writes[0] as { v1: { deck: { saved: string[]; skipped: string[] } } }).v1.deck;
+    expect(w.saved.sort()).toEqual(['A', 'NEW2']);
+    expect(w.skipped.sort()).toEqual(['B', 'C', 'NEW1']);
+
+    // Written: a later reopen does not apply them again over a newer server value.
+    await reopen();
+    fetchMock.mockResolvedValue(json(200, server([], [], 300)));
+    await deck.prefetchDeckPrefs(opts());
+    expect(deck.getSaved()).toEqual([]);
+    expect(deck.getSkipped()).toEqual([]);
+  });
+
+  it('(b) an undo is not reverted by hydration', async () => {
+    fetchMock.mockResolvedValue(json(200, server(['A'], ['B', 'C'])));
+    await deck.prefetchDeckPrefs(opts());
+    deck.restoreCard('A');
+    deck.restoreAllSkipped();
+    const client = fakeClient(server(['A'], ['B', 'C']));
+    await deck.hydrateDeckPrefsFromMatrix(client as any);
+    expect(deck.getSaved()).toEqual([]);
+    expect(deck.getSkipped()).toEqual([]);
+    const w = (client.writes[0] as { v1: { deck: { saved: string[]; skipped: string[] } } }).v1.deck;
+    expect(w).toMatchObject({ saved: [], skipped: [] });
+  });
+
+  it('(c) an older cached value does not replace the newer early value', async () => {
+    fetchMock.mockResolvedValue(json(200, server(['A'], [], 200)));
+    await deck.prefetchDeckPrefs(opts());
+    await deck.hydrateDeckPrefsFromMatrix(fakeClient(server([], [], 100)) as any);
+    expect(deck.getSaved()).toEqual(['A']);
+    // A newer value (live sync, another device) still applies.
+    await deck.hydrateDeckPrefsFromMatrix(fakeClient(server(['Z'], [], 300)) as any);
+    expect(deck.getSaved()).toEqual(['Z']);
+  });
+
+  it('(d) the early value opens the deck but does not count as the Data Store being up', async () => {
+    fetchMock.mockResolvedValue(json(200, server(['A'], [])));
+    await deck.prefetchDeckPrefs(opts());
+    expect(deck.isDeckPrefsHydrated()).toBe(true);
+    expect(deck.isDeckPrefsMatrixHydrated()).toBe(false);
+    await deck.hydrateDeckPrefsFromMatrix(fakeClient(server(['A'], [])) as any);
+    expect(deck.isDeckPrefsMatrixHydrated()).toBe(true);
+  });
+
+  it('a write that fails keeps the choice for the next attempt and the next visit', async () => {
+    const client = fakeClient(server([], []));
+    client.setAccountData.mockRejectedValueOnce(new Error('offline'));
+    deck.saveCard('X');
+    await deck.hydrateDeckPrefsFromMatrix(client as any);
+    await reopen();
+    fetchMock.mockResolvedValue(json(200, server([], [], 500)));
+    await deck.prefetchDeckPrefs(opts());
+    expect(deck.getSaved()).toEqual(['X']);
   });
 });
