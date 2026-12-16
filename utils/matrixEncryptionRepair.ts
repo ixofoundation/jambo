@@ -1,6 +1,6 @@
 // cspell:ignore megolm falsey decryptable
 import type { MatrixClient, SecretStorageAccountDataEvents } from 'matrix-js-sdk';
-import { deriveRecoveryKeyFromPassphrase } from 'matrix-js-sdk/lib/crypto-api/key-passphrase';
+import { loadMatrixRuntime } from 'lib/matrix/runtimeLoader';
 
 import {
   generatePasswordFromMnemonic,
@@ -165,6 +165,7 @@ async function primeExistingSecretStorageKey(mxClient: MatrixClient, securityPhr
   if (!pass?.salt || !pass?.iterations) return;
 
   try {
+    const { deriveRecoveryKeyFromPassphrase } = await loadMatrixRuntime();
     const keyBytes = await deriveRecoveryKeyFromPassphrase(securityPhrase, pass.salt, pass.iterations, pass.bits);
     storePrivateKey(defaultKeyId, keyBytes);
   } catch (err) {

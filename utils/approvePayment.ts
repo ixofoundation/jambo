@@ -1,5 +1,5 @@
 import type { MatrixClient } from 'matrix-js-sdk';
-import { createMatrixClaimBotClient } from '@ixo/matrixclient-sdk';
+import type { createMatrixClaimBotClient } from '@ixo/matrixclient-sdk';
 
 import {
   APPROVE_PAYMENT_IDENTITY_KEYS,
