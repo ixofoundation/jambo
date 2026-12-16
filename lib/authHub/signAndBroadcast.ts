@@ -3,9 +3,9 @@ import { DirectSecp256k1HdWallet, encodePubkey, makeAuthInfoBytes } from '@cosmj
 import { toBase64, toHex } from '@cosmjs/encoding';
 import { TxRaw } from '@ixo/impactxclient-sdk/codegen/cosmos/tx/v1beta1/tx';
 import { TxExtension } from '@ixo/impactxclient-sdk/codegen/ixo/smartaccount/v1beta1/tx';
-import { createRegistry } from '@ixo/impactxclient-sdk/stargate_client/customRegistries';
 import { accountNumberToNumber } from '@ixo/impactxclient-sdk/stargate_client/storeTypes';
 import { createQueryClient, createSigningClient } from 'lib/chain/sdkNetwork';
+import { decodeFeeAllowance } from 'lib/chain/query';
 import { assertIsDeliverTxSuccess, BroadcastTxError, DeliverTxResponse, GasPrice, StdFee } from '@cosmjs/stargate';
 import Long from 'long';
 
@@ -88,12 +88,11 @@ async function findFeegrantGranter(queryClient: QueryClient | null, userAddress:
     const grants = resp?.allowances;
     if (!grants?.length) return undefined;
 
-    const registry = createRegistry();
 
     for (const grant of grants) {
       if (!grant.allowance || !grant.granter) continue;
       try {
-        const decoded = registry.decode(grant.allowance);
+        const decoded = decodeFeeAllowance(grant.allowance);
         const expiration = decoded.expiration || decoded.basic?.expiration;
         if (expiration) {
           const expMs =

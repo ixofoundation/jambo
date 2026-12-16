@@ -1,4 +1,4 @@
-import { createQueryClient } from '@ixo/impactxclient-sdk/queries';
+import { createChainQueryClient } from 'lib/chain/query';
 
 import { CHAIN_RPC_URL } from '@constants/common';
 import { LEGACY_USDC_DENOMS, USDC_DENOM } from '@constants/usdc';
@@ -87,7 +87,7 @@ async function queryBalance(queryClient: QueryClient | null, address: string, de
 
 async function connect(): Promise<QueryClient | null> {
   try {
-    return await withTimeout(createQueryClient(CHAIN_RPC_URL), PRE_SIGN_TIMEOUT_MS, 'rpc connect');
+    return await withTimeout(createChainQueryClient(CHAIN_RPC_URL), PRE_SIGN_TIMEOUT_MS, 'rpc connect');
   } catch {
     return null;
   }

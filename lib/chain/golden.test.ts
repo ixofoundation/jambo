@@ -672,3 +672,129 @@ describe('golden: write', () => {
     fs.writeFileSync(FIXTURE, JSON.stringify(golden, null, 1) + '\n');
   });
 });
+
+// ---------------------------------------------------------------- lib/chain/query against the SDK's own query client
+describe('golden: lib/chain/query gives the SDK query client answers', () => {
+  const FIXTURE_ANSWER = (name: string) => Buffer.from((golden[`query.${name}`] as any)?.bytes ?? (WRITE ? '' : 'xx'), 'hex');
+
+  /** The SDK's query code (createQueryClient minus the transport), fed the same bytes. */
+  async function viaSdk(name: string, call: (rpc: any) => Promise<any>) {
+    const sent: Array<{ path: string; data: string }> = [];
+    const rpc = {
+      request: async (service: string, method: string, data: Uint8Array) => {
+        sent.push({ path: `/${service}/${method}`, data: hex(data) });
+        return FIXTURE_ANSWER(name);
+      },
+    };
+    return { answer: await call(rpc), sent };
+  }
+
+  async function viaHelper(name: string, call: () => Promise<any>) {
+    const sent: Array<{ path: string; data: string }> = [];
+    const fetchMock = vi.fn(async (_url: string, init: any) => {
+      const body = JSON.parse(init.body);
+      expect(body.method).toBe('abci_query');
+      expect(body.params.prove).toBe(false);
+      sent.push({ path: body.params.path, data: body.params.data });
+      return new Response(
+        JSON.stringify({ jsonrpc: '2.0', id: body.id, result: { response: { code: 0, log: '', height: '77', value: FIXTURE_ANSWER(name).toString('base64') } } }),
+        { status: 200 },
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      return { answer: await call(), sent, url: fetchMock.mock.calls[0]?.[0] };
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }
+
+  const cases: Array<[string, (rpc: any) => Promise<any>, (q: typeof import('./query')) => Promise<any>]> = [
+    [
+      'authz.granteeGrants',
+      async (rpc) => new (await import('@ixo/impactxclient-sdk/codegen/cosmos/authz/v1beta1/query.rpc.Query')).QueryClientImpl(rpc).granteeGrants({ grantee: USER } as any),
+      (q) => q.granteeGrants(USER, 'http://rpc.test'),
+    ],
+    [
+      'claims.collection',
+      async (rpc) => new (await import('@ixo/impactxclient-sdk/codegen/ixo/claims/v1beta1/query.rpc.Query')).QueryClientImpl(rpc).collection({ id: '42' }),
+      (q) => q.collectionById('42', 'http://rpc.test'),
+    ],
+    [
+      'iid.iidDocument',
+      async (rpc) => new (await import('@ixo/impactxclient-sdk/codegen/ixo/iid/v1beta1/query.rpc.Query')).QueryClientImpl(rpc).iidDocument({ id: DID }),
+      (q) => q.iidDocument(DID, 'http://rpc.test'),
+    ],
+    [
+      'bank.balance',
+      async (rpc) => new (await import('@ixo/impactxclient-sdk/codegen/cosmos/bank/v1beta1/query.rpc.Query')).QueryClientImpl(rpc).balance({ address: USER, denom: 'uixo' }),
+      (q) => q.balance(USER, 'uixo', 'http://rpc.test'),
+    ],
+    [
+      'bank.balance.absent',
+      async (rpc) => new (await import('@ixo/impactxclient-sdk/codegen/cosmos/bank/v1beta1/query.rpc.Query')).QueryClientImpl(rpc).balance({ address: USER, denom: 'ibc/X' }),
+      (q) => q.balance(USER, 'ibc/X', 'http://rpc.test'),
+    ],
+    [
+      'feegrant.allowances',
+      async (rpc) => new (await import('@ixo/impactxclient-sdk/codegen/cosmos/feegrant/v1beta1/query.rpc.Query')).QueryClientImpl(rpc).allowances({ grantee: USER } as any),
+      (q) => q.feeAllowances(USER, 'http://rpc.test'),
+    ],
+    [
+      'wasm.smartContractState',
+      async (rpc) =>
+        new (await import('@ixo/impactxclient-sdk/codegen/cosmwasm/wasm/v1/query.rpc.Query')).QueryClientImpl(rpc).smartContractState({
+          address: 'ixo1contract',
+          queryData: new TextEncoder().encode('{"batch_balance":{}}'),
+        }),
+      (q) => q.smartContractState('ixo1contract', new TextEncoder().encode('{"batch_balance":{}}'), 'http://rpc.test'),
+    ],
+    [
+      'tx.simulate',
+      async (rpc) => new (await import('@ixo/impactxclient-sdk/codegen/cosmos/tx/v1beta1/service.rpc.Service')).ServiceClientImpl(rpc).simulate({ txBytes: new Uint8Array([1, 2, 3]) } as any),
+      (q) => q.simulate(new Uint8Array([1, 2, 3]), 'http://rpc.test'),
+    ],
+  ];
+
+  for (const [name, sdkCall, helperCall] of cases) {
+    it.skipIf(WRITE)(`${name}: same request, same decoded answer, same as the 2.4.10 fixture`, async () => {
+      const q = await import('./query');
+      const sdkRes = await viaSdk(name, sdkCall);
+      const mine = await viaHelper(name, () => helperCall(q));
+      expect(mine.url).toBe('http://rpc.test');
+      expect(mine.sent).toEqual(sdkRes.sent);
+      expect(norm(mine.answer)).toEqual(norm(sdkRes.answer));
+      record(`query.${name}`, { bytes: FIXTURE_ANSWER(name).toString('hex'), decoded: norm(mine.answer) });
+    });
+  }
+
+  it.skipIf(WRITE)('a failed ABCI query throws the cosmjs message', async () => {
+    const q = await import('./query');
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ result: { response: { code: 22, log: 'did document not found: key not found', height: '0' } } })));
+    try {
+      await expect(q.iidDocument(DID, 'http://rpc.test')).rejects.toThrow('Query failed with (22): did document not found: key not found');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.skipIf(WRITE)('Any decoding: same as the registry for authorizations and allowances, unknown types throw', async () => {
+    const q = await import('./query');
+    const grantsCodec = cosmos.authz.v1beta1.QueryGranteeGrantsResponse;
+    const grants = grantsCodec.decode(FIXTURE_ANSWER('authz.granteeGrants')).grants;
+    record('query.authz.granteeGrants.authorizations', norm(grants.map((g: any) => q.decodeClaimAuthorization(g.authorization))));
+    const registry = createRegistry();
+    for (const a of ALLOWANCES) expect(norm(q.decodeFeeAllowance(a.allowance))).toEqual(norm(registry.decode(a.allowance)));
+    const allowed = {
+      typeUrl: '/cosmos.feegrant.v1beta1.AllowedMsgAllowance',
+      value: cosmos.feegrant.v1beta1.AllowedMsgAllowance.encode(
+        cosmos.feegrant.v1beta1.AllowedMsgAllowance.fromPartial({ allowance: ALLOWANCES[2].allowance, allowedMessages: ['/cosmos.authz.v1beta1.MsgExec'] }),
+      ).finish(),
+    };
+    // The SDK registry does not know AllowedMsgAllowance: both refuse it the same way.
+    expect(() => registry.decode(allowed)).toThrow('Unregistered type url: /cosmos.feegrant.v1beta1.AllowedMsgAllowance');
+    expect(() => q.decodeFeeAllowance(allowed)).toThrow('Unregistered type url: /cosmos.feegrant.v1beta1.AllowedMsgAllowance');
+    const unknown = { typeUrl: '/cosmos.authz.v1beta1.GenericAuthorization', value: new Uint8Array() };
+    expect(() => q.decodeClaimAuthorization(unknown)).toThrow('Unregistered type url: /cosmos.authz.v1beta1.GenericAuthorization');
+  });
+});
