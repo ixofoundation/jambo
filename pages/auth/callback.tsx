@@ -3,7 +3,7 @@ import { useRouter } from 'next/router';
 
 import { useAuth } from '@hooks/useAuth';
 import { AuthHubCallbackError, completeAuthHubCallback } from 'lib/authHub/callback';
-import { isDevBypass, getDevBypassSession } from 'lib/authHub/devBypass';
+import { DEV_BYPASS } from 'lib/authHub/config';
 import { lastSignInPage } from 'lib/authHub/signInFlow';
 import { takeReturnTo } from '@utils/returnTo';
 import { persistor } from '@store/index';
@@ -65,7 +65,9 @@ export default function AuthCallbackPage() {
         let sessionData;
         let pendingReturnTo: string | null = null;
 
-        if (isDevBypass() && bypass === 'true') {
+        if (DEV_BYPASS && bypass === 'true') {
+          // Developers only: the bypass session code (cosmjs) loads on use.
+          const { getDevBypassSession } = await import('lib/authHub/devBypass');
           sessionData = await getDevBypassSession();
         } else {
           // Refuses (throws) unless this browser started this sign-in; the
