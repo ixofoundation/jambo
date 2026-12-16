@@ -20,6 +20,7 @@ import type { MatrixClient, MatrixEvent } from 'matrix-js-sdk';
 import cons from '@constants/matrix';
 import { CLIENT_EVENT_ACCOUNT_DATA } from 'lib/matrix/sdkConstants';
 import { cleanUrlString } from '@utils/url';
+import { onSignOut } from 'lib/session/signOutClear';
 
 const KEY_PREFIX = 'yoma_deck_';
 const SKIPPED_BASE = `${KEY_PREFIX}skipped`;
@@ -477,3 +478,6 @@ export function clearDeckPrefsStorage(): void {
   generation += 1;
   notify();
 }
+
+// Cleared synchronously on every sign-out (providers/auth -> lib/session/signOutClear).
+onSignOut(clearDeckPrefsStorage);

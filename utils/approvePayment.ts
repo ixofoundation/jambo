@@ -10,6 +10,7 @@ import { IDENTITY_LEVEL1_VCT, SELF_ISSUER_DID } from '@constants/self';
 import { type ListedCredential, readAllCredentialIndexEntries, readAllPiiIndexEntries } from '@utils/matrixCredential';
 import { withMatrixOpenIdRetry } from '@utils/matrix';
 import type { KycSource } from 'types/kyc';
+import { onSignOut } from 'lib/session/signOutClear';
 
 /**
  * Fetch and parse a single claim from the claim bot, mirroring the pattern used in
@@ -415,6 +416,9 @@ async function wasRejectedThisSession(sdJwt: string): Promise<boolean> {
 export function clearRejectedKycCredentials(): void {
   rejectedThisSession.clear();
 }
+
+// Cleared synchronously on every sign-out (providers/auth -> lib/session/signOutClear).
+onSignOut(clearRejectedKycCredentials);
 
 /**
  * The raw KYC SD-JWT to present: the legacy `kycamllevel1` credential when the

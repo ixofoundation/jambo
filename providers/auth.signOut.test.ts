@@ -134,20 +134,22 @@ describe('sign-out while offline (the Matrix server logout never answers)', () =
     // Nothing has been awaited yet.
     expectSessionGoneExceptMatrixToken();
     expect(registered).toHaveBeenCalledTimes(1);
-    // The Matrix token is still there for the server-side logout.
-    expect(mocks.secure.get(MATRIX_TOKEN)).toBe('syt_token');
+    // The Matrix tokens too: a tab closed now leaves no Matrix session behind.
+    expect(mocks.secure.has(MATRIX_TOKEN)).toBe(false);
+    expect(mocks.secure.has(matrixConstants.secretKey.BASE_URL)).toBe(false);
+    expect(browser.localStorage.getItem('mx_ixo_session_lock_owner')).toBeNull();
 
-    // The loaded on-demand modules are asked too (in-memory state).
+    // The server-side logout still gets the session, captured before the clear.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
     });
-    expect(mocks.clearHubCredentialCache).toHaveBeenCalled();
-    expect(mocks.clearRejectedKycCredentials).toHaveBeenCalled();
-    expect(mocks.clearDeckPrefsStorage).toHaveBeenCalled();
-    expect(mocks.clearLocalCurrencyStorage).toHaveBeenCalled();
     expect(mocks.logoutMatrixClient).toHaveBeenCalledTimes(1);
+    expect(mocks.logoutMatrixClient.mock.calls[0][0]).toMatchObject({
+      baseUrl: 'https://ixo.test',
+      session: { homeServerUrl: 'https://ixo.test', accessToken: 'syt_token' },
+    });
 
-    // The 8 s safety net: the Matrix tokens go without the server, then the page leaves.
+    // The 8 s safety net: the page leaves although the server never answered.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(8000);
       await vi.advanceTimersByTimeAsync(2000);

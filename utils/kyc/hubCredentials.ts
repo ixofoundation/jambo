@@ -6,6 +6,7 @@ import { serverNowSeconds } from '@utils/self/serverTime';
 import { secureLoad } from '@utils/storage';
 import { AUTH_HUB_URL } from 'lib/authHub/config';
 import type { HubCredentialClaims, HubCredentialSummary } from 'types/kyc';
+import { onSignOut } from 'lib/session/signOutClear';
 
 /**
  * Client for the Auth Hub wallet's credentials API (`/api/credentials`), called
@@ -60,6 +61,9 @@ export function clearHubCredentialCache(): void {
   selfCredentialCache.clear();
   selfClaimsCache.clear();
 }
+
+// Cleared synchronously on every sign-out (providers/auth -> lib/session/signOutClear).
+onSignOut(clearHubCredentialCache);
 
 function readCache<T>(cache: Map<string, Cached<T>>, did: string): T | undefined {
   const hit = cache.get(did);

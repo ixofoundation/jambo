@@ -38,7 +38,7 @@ const SECRET_KEY = 'my secret key';
 const storage = typeof window !== 'undefined' ? window.localStorage : null;
 
 const secureStorage = storage
-  ? new SecureStorage(localStorage, {
+  ? new SecureStorage(storage, {
       hash: function (key: string) {
         return CryptoJS.SHA256(key).toString();
       },
