@@ -8,7 +8,6 @@ import base58 from 'bs58';
 
 import { CHAIN_RPC_URL } from '../constants/common';
 import { decodeGrants, isAllowanceExpired, isAllowanceLimitReached, queryAddressAllowances } from './feegrant';
-import { signAndBroadcastWithMnemonic } from './transaction';
 
 /**
  * Checks if an iid document (did) exists
@@ -39,6 +38,9 @@ export async function checkIidDocumentExists(did: string) {
  * @param offlineSigner - The offline signer to use to create iid document
  */
 export async function createIidDocument(did: string, offlineSigner: OfflineSigner) {
+  // The mnemonic signing client (cosmjs stargate) loads on use: the other helpers here are used
+  // by screens that never sign this way (claim form, KYC, airtime, settings).
+  const { signAndBroadcastWithMnemonic } = await import('./transaction');
   try {
     const accounts = await offlineSigner.getAccounts();
     const { address, pubkey } = (accounts[0] ?? {}) as AccountData;
