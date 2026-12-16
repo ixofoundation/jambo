@@ -1,13 +1,4 @@
 const withTM = require('next-transpile-modules')([
-  '@veramo/core',
-  '@veramo/key-manager',
-  '@veramo/kms-local',
-  '@veramo/did-manager',
-  '@veramo/did-resolver',
-  '@veramo/credential-w3c',
-  '@veramo/credential-ld',
-  '@veramo/utils',
-  '@veramo/core-types',
   'react-pdf',
   'pdfjs-dist',
   '@ixo/names-client',
