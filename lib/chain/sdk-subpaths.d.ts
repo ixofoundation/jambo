@@ -106,3 +106,9 @@ declare module '@ixo/impactxclient-sdk/codegen/ixo/iid/v1beta1/query' {
 declare module '@ixo/impactxclient-sdk/codegen/ixo/iid/v1beta1/query.rpc.Query' {
   export * from '@ixo/impactxclient-sdk/types/codegen/ixo/iid/v1beta1/query.rpc.Query';
 }
+declare module '@ixo/impactxclient-sdk/codegen/cosmos/auth/v1beta1/auth' {
+  export * from '@ixo/impactxclient-sdk/types/codegen/cosmos/auth/v1beta1/auth';
+}
+declare module '@ixo/impactxclient-sdk/codegen/cosmos/auth/v1beta1/query' {
+  export * from '@ixo/impactxclient-sdk/types/codegen/cosmos/auth/v1beta1/query';
+}

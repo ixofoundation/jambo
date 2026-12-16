@@ -14,7 +14,11 @@ import {
   CLAIM_WAIT_EARLIER,
   isClaimDuplicateError,
   loadPendingClaim,
+  markDraftSubmitted,
   nextStep,
+  OFFER_RESEND_AFTER_MS,
+  readAccountSequence,
+  submittedClaimOf,
   readChainClaim,
   savePendingClaim,
   submitClaimOnce,
@@ -174,7 +178,7 @@ describe('readChainClaim (chain state, abci_query)', () => {
     ).finish();
     const fetchMock = answer({ code: 0, value: toBase64(value), height: '10' });
     vi.stubGlobal('fetch', fetchMock);
-    expect(await readChainClaim('bafkclaim1', 'http://rpc')).toEqual(OURS);
+    expect(await readChainClaim('bafkclaim1', 'http://rpc')).toEqual({ ...OURS, height: 10 });
     const body = JSON.parse((fetchMock.mock.calls[0] as any)[1].body);
     expect(body.params.path).toBe('/ixo.claims.v1beta1.Query/Claim');
   });
@@ -184,7 +188,7 @@ describe('readChainClaim (chain state, abci_query)', () => {
       'fetch',
       answer({ code: 6, log: 'for nope: claim not found: unknown request', codespace: 'sdk', height: '198785' }),
     );
-    expect(await readChainClaim('nope', 'http://rpc')).toEqual(ABSENT);
+    expect(await readChainClaim('nope', 'http://rpc')).toEqual({ found: false, height: 198785 });
   });
 
   it('any other error, or no answer, is unknown (null), never "not found"', async () => {
@@ -229,6 +233,10 @@ describe('checkPendingClaim', () => {
     readClaim: vi.fn(async () => {
       order.push('claim');
       return claim;
+    }),
+    readSequence: vi.fn(async () => {
+      order.push('sequence');
+      return null;
     }),
   });
 
@@ -333,7 +341,17 @@ function world() {
   const sends: { claimId: string; hash: string }[] = [];
   let n = 0;
   let newClaims = 0;
+  // The account's sequence on chain: every tx that reaches a block uses one up.
+  let seq = 100;
   const w = {
+    get seq() {
+      return seq;
+    },
+    /** Another tx of the account lands (the sequence moves on). */
+    otherTx() {
+      seq += 1;
+    },
+    clock: 1_000_000,
     claims,
     txs,
     sends,
@@ -342,7 +360,12 @@ function world() {
     },
     /** What the next broadcast does. */
     next: 'land' as 'land' | 'maybe_sent_lands' | 'maybe_sent_lost' | 'not_sent' | 'failed' | 'seq_mismatch',
-    readClaim: vi.fn(async (id: string): Promise<ChainClaim | null> => claims.get(id) ?? ABSENT),
+    readClaim: vi.fn(
+      async (id: string): Promise<ChainClaim | null> => ({ ...(claims.get(id) ?? ABSENT), height: 500 }),
+    ),
+    readSequence: vi.fn(
+      async (): Promise<{ sequence: number; height: number } | null> => ({ sequence: seq, height: 500 }),
+    ),
     lookupTx: vi.fn(async (h: string) => txs.get(h) ?? { found: false }),
     input(over: Partial<SubmitClaimInput> = {}): SubmitClaimInput {
       return {
@@ -356,7 +379,7 @@ function world() {
         broadcast: async (claimId, onSigned) => {
           n += 1;
           const hash = `${n}`.padStart(64, '0');
-          onSigned(hash);
+          onSigned(hash, { sequence: seq });
           const mode = w.next;
           w.next = 'land';
           if (mode === 'not_sent') throw new SignBroadcastError('not_sent', hash, new Error('signing failed'));
@@ -367,6 +390,7 @@ function world() {
             throw maybeSent(hash);
           }
           sends.push({ claimId, hash });
+          seq += 1; // in a block (failed or not)
           if (mode === 'failed') {
             txs.set(hash, { found: true, code: 11 });
             throw new SignBroadcastError('failed_on_chain', hash, new Error('Code: 11; Raw log: out of gas'));
@@ -379,7 +403,7 @@ function world() {
           txs.set(hash, { found: true, code: 0 });
           if (mode === 'maybe_sent_lands') throw maybeSent(hash);
         },
-        deps: { readClaim: w.readClaim, lookupTx: w.lookupTx },
+        deps: { readClaim: w.readClaim, lookupTx: w.lookupTx, readSequence: w.readSequence, now: () => w.clock },
         ...over,
       };
     },
@@ -631,5 +655,199 @@ describe('submitClaimOnce', () => {
     const link = vi.fn(async () => true);
     await submitClaimOnce(w.input({ link }));
     expect(link).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------- follow-up: no way out, stale second tab
+
+describe('readAccountSequence', () => {
+  it('the BaseAccount sequence and the height it was read at; anything else is unknown', async () => {
+    const { QueryAccountResponse } = await import('@ixo/impactxclient-sdk/codegen/cosmos/auth/v1beta1/query');
+    const { BaseAccount } = await import('@ixo/impactxclient-sdk/codegen/cosmos/auth/v1beta1/auth');
+    const Long = (await import('long')).default;
+    const acct = BaseAccount.encode(
+      BaseAccount.fromPartial({ address: ADDR, sequence: Long.fromNumber(103, true) } as any),
+    ).finish();
+    const value = QueryAccountResponse.encode({
+      account: { typeUrl: '/cosmos.auth.v1beta1.BaseAccount', value: acct },
+    } as any).finish();
+    const ok = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ result: { response: { code: 0, value: toBase64(value), height: '77' } } })),
+    );
+    vi.stubGlobal('fetch', ok);
+    expect(await readAccountSequence(ADDR, 'http://rpc')).toEqual({ sequence: 103, height: 77 });
+    const other = QueryAccountResponse.encode({ account: { typeUrl: '/x.Other', value: acct } } as any).finish();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ result: { response: { code: 0, value: toBase64(other), height: '77' } } })),
+      ),
+    );
+    expect(await readAccountSequence(ADDR, 'http://rpc')).toBeNull();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))),
+    );
+    expect(await readAccountSequence(ADDR, 'http://rpc')).toBeNull();
+  });
+});
+
+describe('checkPendingClaim: the account sequence proves a send can never land', () => {
+  const deps = (seq: { sequence: number; height: number } | null, claim: ChainClaim | null, order: string[] = []) => ({
+    readSequence: vi.fn(async () => {
+      order.push('sequence');
+      return seq;
+    }),
+    lookupTx: vi.fn(async () => {
+      order.push('tx');
+      return { found: false } as const;
+    }),
+    readClaim: vi.fn(async () => {
+      order.push('claim');
+      return claim;
+    }),
+  });
+  const sent = rec({ txHashes: [H1], sequence: 7 });
+
+  it('sequence past the one used, no tx, no claim at that height or later: certainly not landed', async () => {
+    const order: string[] = [];
+    expect(
+      await checkPendingClaim(sent, deps({ sequence: 8, height: 100 }, { found: false, height: 100 }, order)),
+    ).toBe('not_landed');
+    expect(order).toEqual(['sequence', 'tx', 'claim']);
+    expect(await checkPendingClaim(sent, deps({ sequence: 9, height: 100 }, { found: false, height: 104 }))).toBe(
+      'not_landed',
+    );
+  });
+
+  it('no proof: the claim read on a node that lags behind the sequence read', async () => {
+    expect(await checkPendingClaim(sent, deps({ sequence: 8, height: 100 }, { found: false, height: 99 }))).toBe(
+      'unknown',
+    );
+    expect(await checkPendingClaim(sent, deps({ sequence: 8, height: 100 }, { found: false }))).toBe('unknown');
+  });
+
+  it('no proof: the sequence is still at the one used, or unknown', async () => {
+    expect(await checkPendingClaim(sent, deps({ sequence: 7, height: 100 }, { found: false, height: 100 }))).toBe(
+      'unknown',
+    );
+    expect(await checkPendingClaim(sent, deps(null, { found: false, height: 100 }))).toBe('unknown');
+  });
+
+  it('the claim found wins over the sequence', async () => {
+    expect(await checkPendingClaim(sent, deps({ sequence: 8, height: 100 }, { ...OURS, height: 100 }))).toBe('landed');
+  });
+
+  it('records without a stored sequence never ask for it', async () => {
+    const d = deps({ sequence: 99, height: 100 }, { found: false, height: 100 });
+    expect(await checkPendingClaim(rec({ txHashes: [H1] }), d)).toBe('unknown');
+    expect(await checkPendingClaim(rec({ txHashes: [H1], sequence: 7, sequenceUnknown: true }), d)).toBe('unknown');
+    expect(d.readSequence).not.toHaveBeenCalled();
+  });
+});
+
+describe('nextStep: changed answers, earlier claim may still arrive', () => {
+  it('wait first, then offer to send the earlier answers again; the choice resends the same id', () => {
+    expect(nextStep('unknown', true)).toBe('wait');
+    expect(nextStep('unknown', true, { waited: true })).toBe('offer_resend');
+    expect(nextStep('unknown', true, { waited: true, resendEarlier: true })).toBe('resend');
+    expect(nextStep('not_landed', true, { resendEarlier: true })).toBe('sign_new');
+  });
+});
+
+describe('submitClaimOnce: dropped send, changed answers', () => {
+  it('stores the sequence and time of each send', async () => {
+    const w = world();
+    w.next = 'maybe_sent_lost';
+    await expect(submitClaimOnce(w.input())).rejects.toThrow();
+    expect(loadPendingClaim(COL, ADDR)).toMatchObject({ sequence: 100, lastSentAt: w.clock });
+  });
+
+  it('a send without a known sequence makes the record "unknown sequence"', async () => {
+    const w = world();
+    const input = w.input({
+      broadcast: async (_id, onSigned) => {
+        onSigned(H1);
+        throw maybeSent(H1);
+      },
+    });
+    await expect(submitClaimOnce(input)).rejects.toThrow();
+    expect(loadPendingClaim(COL, ADDR)).toMatchObject({ sequenceUnknown: true });
+    expect(loadPendingClaim(COL, ADDR)?.sequence).toBeUndefined();
+  });
+
+  it('the sequence moved on (another tx landed): the new answers are signed, exactly one claim', async () => {
+    const w = world();
+    w.next = 'maybe_sent_lost'; // dropped: never in a block
+    await expect(submitClaimOnce(w.input())).rejects.toThrow();
+    w.otherTx();
+    const out = await submitClaimOnce(w.input({ answersHash: answersFingerprint({ a: 2 }) }));
+    expect(out).toMatchObject({ claimId: 'bafknew2', already: false });
+    expect(Array.from(w.claims.keys())).toEqual(['bafknew2']);
+  });
+
+  it('the sequence has not moved: wait, then the offer; sending the earlier answers settles it with one claim', async () => {
+    const w = world();
+    w.next = 'maybe_sent_lost';
+    await expect(submitClaimOnce(w.input())).rejects.toThrow();
+    const changed = w.input({ answersHash: answersFingerprint({ a: 2 }) });
+    await expect(submitClaimOnce(changed)).rejects.toMatchObject({ kind: 'wait' });
+    w.clock += OFFER_RESEND_AFTER_MS;
+    await expect(submitClaimOnce(changed)).rejects.toMatchObject({ kind: 'offer_resend' });
+    expect(w.sends).toHaveLength(1);
+    const out = await submitClaimOnce({ ...changed, resendEarlier: true });
+    expect(out).toMatchObject({ claimId: 'bafknew1', already: false, answersChanged: true });
+    expect(w.newClaims).toBe(1);
+    expect(Array.from(w.claims.keys())).toEqual(['bafknew1']);
+  });
+
+  it('a record without a stored sequence takes the offer way after the wait', async () => {
+    const w = world();
+    savePendingClaim(rec({ claimId: 'bafkold', txHashes: [H1], lastSentAt: w.clock }));
+    const changed = w.input({ answersHash: answersFingerprint({ a: 2 }) });
+    w.clock += OFFER_RESEND_AFTER_MS;
+    await expect(submitClaimOnce(changed)).rejects.toMatchObject({ kind: 'offer_resend' });
+    expect(w.readSequence).not.toHaveBeenCalled();
+  });
+});
+
+describe('a draft submitted in another tab', () => {
+  it('records drafts per account, newest 20, and finds them', () => {
+    markDraftSubmitted(COL, ADDR, 'd1', 'c1', 1000);
+    expect(submittedClaimOf(COL, ADDR, 'd1')).toBe('c1');
+    expect(submittedClaimOf(COL, 'ixo1other', 'd1')).toBeNull();
+    expect(submittedClaimOf(COL, ADDR, 'd2')).toBeNull();
+    expect(submittedClaimOf(COL, ADDR, undefined)).toBeNull();
+    for (let i = 0; i < 25; i++) markDraftSubmitted(COL, ADDR, `x${i}`, `c${i}`, 2000 + i);
+    expect(submittedClaimOf(COL, ADDR, 'd1')).toBeNull();
+    expect(submittedClaimOf(COL, ADDR, 'x24')).toBe('c24');
+    markDraftSubmitted(COL, ADDR, undefined, 'c', 1);
+  });
+
+  it('the second tab with the same draft says "already submitted" and sends nothing', async () => {
+    const w = world();
+    expect(await submitClaimOnce(w.input({ draftId: 'draft-A' }))).toMatchObject({ already: false });
+    const tabB = await submitClaimOnce(w.input({ draftId: 'draft-A' }));
+    expect(tabB).toEqual({ claimId: 'bafknew1', already: true, answersChanged: false, otherTab: true });
+    expect(w.sends).toHaveLength(1);
+    expect(w.newClaims).toBe(1);
+  });
+
+  it('a claim found on chain by the check also marks its draft', async () => {
+    const w = world();
+    w.next = 'maybe_sent_lands';
+    await expect(submitClaimOnce(w.input({ draftId: 'draft-A' }))).rejects.toThrow();
+    await submitClaimOnce(w.input({ draftId: 'draft-A' }));
+    expect(submittedClaimOf(COL, ADDR, 'draft-A')).toBe('bafknew1');
+  });
+
+  it('separate claims on purpose (new drafts) still work in every tab', async () => {
+    const w = world();
+    await submitClaimOnce(w.input({ draftId: 'draft-A' })); // tab A
+    await submitClaimOnce(w.input({ draftId: 'draft-B' })); // tab B, started afresh
+    await submitClaimOnce(w.input({ draftId: 'draft-C' })); // tab A again, same answers, new claim
+    expect(w.claims.size).toBe(3);
   });
 });
