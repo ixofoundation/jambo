@@ -35,7 +35,6 @@ jambo-passkey-claims/
     loginMethodSelector.tsx  Legacy login method selector
     loginPasskey.tsx         Passkey login flow UI
     loginMnemonic.tsx        Mnemonic login flow UI (legacy)
-    loginSignX.tsx           SignX mobile wallet login UI
     registerPasskey.tsx      Passkey registration flow UI
     dashboard.tsx            Entity dashboard with collections list
     collectionDetail.tsx     Single collection: claims, agent application, submission
@@ -53,7 +52,6 @@ jambo-passkey-claims/
     MatrixPinForm/           PIN entry form (for mnemonic encryption)
     Modal/                   Generic modal overlay
     SecretPhraseStep/        Mnemonic backup step (show + confirm)
-    SignX/                   SignX QR code component
     Toast/                   Toast notifications (react-toastify wrapper)
 
   hooks/
@@ -72,7 +70,6 @@ jambo-passkey-claims/
       login.ts               Passkey login (assertion → server verification)
       register.ts            Passkey registration (create + on-chain)
       signAndBroadcast.ts    Sign and broadcast transactions (passkey signer)
-      signAndBroadcastSignX.ts  Sign and broadcast via SignX
       PasskeyOfflineDirectSigner.ts  Cosmos SDK signer using passkeys
       utils.ts               Authn helper utilities
     sso/
@@ -116,7 +113,6 @@ jambo-passkey-claims/
     secrets.ts               In-memory secret store (access tokens, etc.)
     secretStorageKeys.ts     Secret storage key helpers
     signingMnemonic.ts       Ed25519 signing mnemonic management
-    signX.tsx                SignX SDK initialization
     storage.ts               Secure web storage wrapper
     timestamp.ts             Delay utility
     transaction.ts           Transaction broadcasting helpers
