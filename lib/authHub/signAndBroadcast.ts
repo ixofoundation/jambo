@@ -1,7 +1,10 @@
 import { pubkeyType } from '@cosmjs/amino';
 import { DirectSecp256k1HdWallet, encodePubkey, makeAuthInfoBytes } from '@cosmjs/proto-signing';
 import { toBase64, toHex } from '@cosmjs/encoding';
-import { cosmos, createRegistry, ixo } from '@ixo/impactxclient-sdk';
+import { TxRaw } from '@ixo/impactxclient-sdk/codegen/cosmos/tx/v1beta1/tx';
+import { TxExtension } from '@ixo/impactxclient-sdk/codegen/ixo/smartaccount/v1beta1/tx';
+import { createRegistry } from '@ixo/impactxclient-sdk/stargate_client/customRegistries';
+import { accountNumberToNumber } from '@ixo/impactxclient-sdk/stargate_client/storeTypes';
 import { createQueryClient, createSigningClient } from 'lib/chain/sdkNetwork';
 import { assertIsDeliverTxSuccess, BroadcastTxError, DeliverTxResponse, GasPrice, StdFee } from '@cosmjs/stargate';
 import Long from 'long';
@@ -138,8 +141,8 @@ export async function simulateGas(
   const [account] = await signer.getAccounts();
   const pubkey = encodePubkey({ type: pubkeyType.secp256k1, value: toBase64(account.pubkey) });
   const authInfoBytes = makeAuthInfoBytes([{ pubkey, sequence }], [], 0, undefined, undefined);
-  const txBytes = cosmos.tx.v1beta1.TxRaw.encode(
-    cosmos.tx.v1beta1.TxRaw.fromPartial({ bodyBytes: txBodyBytes, authInfoBytes, signatures: [new Uint8Array()] }),
+  const txBytes = TxRaw.encode(
+    TxRaw.fromPartial({ bodyBytes: txBodyBytes, authInfoBytes, signatures: [new Uint8Array()] }),
   ).finish();
   const { gasInfo } = await queryClient.cosmos.tx.v1beta1.simulate({ txBytes });
   if (!gasInfo) throw new Error('Simulation returned no gas info');
@@ -199,7 +202,7 @@ export async function signAndBroadcastWithSessionKey({
     nonCriticalExtensionOptions: [
       {
         typeUrl: '/ixo.smartaccount.v1beta1.TxExtension',
-        value: ixo.smartaccount.v1beta1.TxExtension.encode({
+        value: TxExtension.encode({
           selectedAuthenticators: messages.map(() => sigAuthId),
         }).finish(),
       },
@@ -229,8 +232,17 @@ export async function signAndBroadcastWithSessionKey({
     ]);
     const fee: StdFee = granter ? { ...simulated, granter } : simulated;
 
-    const txRaw = await client.sign(address, [], fee, memo, { accountNumber, sequence, chainId }, txBodyBytes);
-    txBytes = cosmos.tx.v1beta1.TxRaw.encode(txRaw).finish();
+    // cosmjs 0.39 gives the account number as a bigint; the SDK's signer data takes a number
+    // (the SDK converts the same way on its own path, and throws past 2^53 - 1).
+    const txRaw = await client.sign(
+      address,
+      [],
+      fee,
+      memo,
+      { accountNumber: accountNumberToNumber(accountNumber), sequence, chainId },
+      txBodyBytes,
+    );
+    txBytes = TxRaw.encode(txRaw).finish();
     txHash = await txHashOf(txBytes);
     if (onSigned) await onSigned(txHash);
   } catch (err) {

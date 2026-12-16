@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ixo } from '@ixo/impactxclient-sdk';
+import { MsgTransferCredit } from '@ixo/impactxclient-sdk/codegen/ixo/token/v1beta1/tx';
 
 import { AIRTIME_VOUCHER_URL } from '@constants/airtimeVoucher';
 import { BackgroundSetupContext } from '@contexts/backgroundSetup';
@@ -362,7 +362,7 @@ export default function useAirtimeSwap() {
       let current = swap;
       try {
         await onSign(
-          [{ typeUrl: SWAP_BURN_TYPE_URL, value: ixo.token.v1beta1.MsgTransferCredit.fromPartial(fields) }],
+          [{ typeUrl: SWAP_BURN_TYPE_URL, value: MsgTransferCredit.fromPartial(fields) }],
           'Swap vouchers for airtime',
           {
             memo: 'Airtime swap',
