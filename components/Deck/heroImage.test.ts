@@ -3,9 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { HERO_WIDTHS, isOptimisable, optimisedHero } from './heroImage';
 import imageHosts from './imageHosts.json';
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
 const nextConfig = require('../../next.config.js');
-// eslint-disable-next-line @typescript-eslint/no-var-requires
 const { imageConfigDefault } = require('next/dist/shared/lib/image-config');
 
 const CID = 'bafkreiddigqkx7vj5emm7zynqo5zvkozl7oculu56f3a2ro25xaat5pjxq';
