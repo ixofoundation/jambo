@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { prefetchSigner } from 'lib/chain/prefetchSigner';
 
 import { LEGACY_USDC_DENOMS } from '@constants/usdc';
 import { IXO_CHAIN_ID } from '@constants/yellowcard';
@@ -373,6 +374,8 @@ export interface UsdcUpgrade {
  * it decides the offer and the amount still on its way (`inTransitMicro`).
  */
 export default function useUsdcUpgrade(params: { balances: UsdcBalances | null; onSettled?: () => void }): UsdcUpgrade {
+  // This screen has a signing button: load the signer at idle, not on the first press.
+  useEffect(() => prefetchSigner(), []);
   const { address, did, onSign } = useAuth();
   // The worker requires the upgrade to be signed by the account its UCAN is rooted in.
   const accountMatches = !!address && !!did && did === `did:ixo:${address}`;

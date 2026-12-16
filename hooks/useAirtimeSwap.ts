@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { prefetchSigner } from 'lib/chain/prefetchSigner';
 import { MsgTransferCredit } from '@ixo/impactxclient-sdk/codegen/ixo/token/v1beta1/tx';
 
 import { AIRTIME_VOUCHER_URL } from '@constants/airtimeVoucher';
@@ -127,6 +128,8 @@ function browserStore(): KeyValueStore | null {
 }
 
 export default function useAirtimeSwap() {
+  // This screen has a signing button: load the signer at idle, not on the first press.
+  useEffect(() => prefetchSigner(), []);
   const { address, onSign, matrixRoomId } = useAuth();
   const { getMatrixClient, awaitCompletion } = useContext(BackgroundSetupContext);
 

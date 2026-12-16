@@ -1,5 +1,5 @@
 import { MIN_UPGRADE_MICRO, USDC_UPGRADE_DEADLINE } from '@constants/usdc';
-import { SignBroadcastError } from 'lib/authHub/signAndBroadcast';
+import { SignBroadcastError } from 'lib/authHub/signBroadcastError';
 import { UPGRADE_START_FAILED, UsdcUpgradeError } from 'lib/skip/usdcUpgradeRoute';
 import { RampApiError, type UsdcUpgradeStatus } from 'lib/yellowcard/offrampClient';
 
