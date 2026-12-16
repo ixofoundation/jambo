@@ -23,7 +23,7 @@ import {
 import { initialiseDehydrationIfEnabled } from '@utils/dehydration';
 import { secret } from '@utils/secrets';
 import { secureLoad, secureReset } from '@utils/storage';
-import { activateDeckPrefs, hydrateDeckPrefsFromMatrix } from '@utils/deckPrefs';
+import { activateDeckPrefs, hydrateDeckPrefsFromMatrix, prefetchDeckPrefs } from '@utils/deckPrefs';
 import { HTTP_API_EVENT_SESSION_LOGGED_OUT } from 'lib/matrix/sdkConstants';
 import { initLocalCurrency } from '@utils/localCurrency';
 import { fetchMatrixProfile } from '@providers/auth';
@@ -267,6 +267,15 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
     if (tokensBelongToAnotherAccount) {
       void replaceForeignSession();
     } else if (hasMatrixTokens) {
+      // Read the deck preferences with one plain request, so the deck does not wait for the Data
+      // Store to start (read only; Matrix stays the source of truth once it is up).
+      void prefetchDeckPrefs({
+        baseUrl: secret.baseUrl,
+        accessToken: secret.accessToken,
+        userId: savedUserId,
+        expectedUserId: auth.matrixUserId,
+        forAddress: auth.address,
+      }).catch(() => undefined);
       void reattachMatrix();
     } else if (matrixMnemonic) {
       void setupMatrix(matrixMnemonic);
