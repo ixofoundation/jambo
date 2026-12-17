@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 import { useAuth } from '@hooks/useAuth';
 import { withReloadHeld } from 'lib/chunkRecovery';
@@ -46,6 +46,7 @@ export default function useOnramp() {
   const { address, did } = useAuth();
 
   const [stage, setStage] = useState<OnrampStage>('idle');
+  const creatingRef = useRef(false);
   const [error, setError] = useState<string | null>(null);
   // Machine-readable side of `error` when the worker rejected the create
   // (status, `code` such as 'kyc_required' | 'expired' | …, and the copy-only
@@ -88,6 +89,10 @@ export default function useOnramp() {
       // A payment order in flight: a failed code download shows the notice, never a reload.
       withReloadHeld(async () => {
         if (!address) throw new Error('Wallet address not available');
+        // One at a time: a second tap before the screen re-renders must not create a second
+        // collection (the ref is checked and set synchronously, unlike `stage`).
+        if (creatingRef.current) throw new Error('A deposit is already being created');
+        creatingRef.current = true;
         setError(null);
         setErrorDetails(null);
         try {
@@ -118,6 +123,8 @@ export default function useOnramp() {
           setError(err instanceof Error ? err.message : 'Deposit failed');
           setErrorDetails(rampApiErrorDetails(err));
           throw err;
+        } finally {
+          creatingRef.current = false;
         }
       }),
     [address, mintBearer, refreshTransactions],

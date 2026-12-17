@@ -4,6 +4,7 @@ import { QueryClaimResponse } from '@ixo/impactxclient-sdk/codegen/ixo/claims/v1
 
 import { CHAIN_ID } from '@constants/common';
 import { SignBroadcastError } from 'lib/authHub/signBroadcastError';
+import { SimulationRejectedError } from 'lib/authHub/signAndBroadcast';
 import {
   answersFingerprint,
   checkPendingClaim,
@@ -522,6 +523,48 @@ describe('submitClaimOnce', () => {
     await expect(submitClaimOnce(w.input())).rejects.toThrow(CLAIM_NOT_CONFIRMED);
     expect(loadPendingClaim(COL, ADDR)!.txHashes).toHaveLength(1);
     expect(w.newClaims).toBe(1);
+  });
+
+  describe('a resend the chain refuses in the simulation, before signing (SimulationRejectedError)', () => {
+    const refusedInSimulation = (log: string) =>
+      new SignBroadcastError('not_sent', null, new SimulationRejectedError('rejected', 6, log));
+    /** First send unconfirmed; the check does not see the claim yet; then the resend is refused. */
+    async function resendRefused(w: ReturnType<typeof world>, log: string, landed: boolean) {
+      w.next = 'maybe_sent_lost';
+      await expect(submitClaimOnce(w.input())).rejects.toThrow();
+      w.readClaim.mockImplementationOnce(async () => ABSENT);
+      if (landed) w.claims.set('bafknew1', OURS);
+      const input = w.input();
+      input.broadcast = async () => {
+        throw refusedInSimulation(log);
+      };
+      return submitClaimOnce(input);
+    }
+
+    it.each([
+      ['duplicate', 'rpc error: failed to execute message; id bafknew1: claim with id already exists [x/claims]'],
+      ['quota used up by the first', 'rpc error: failed to execute message; authorization not found'],
+    ])('%s: success once the claim is confirmed, never a new claim', async (_name, log) => {
+      const w = world();
+      expect(await resendRefused(w, log, true)).toMatchObject({ claimId: 'bafknew1', already: true });
+      expect(w.newClaims).toBe(1);
+      expect(claimsOnChain(w)).toBe(1);
+    });
+
+    it('duplicate, but the claim cannot be confirmed: not a success, the record stays', async () => {
+      const w = world();
+      const log = 'rpc error: id bafknew1: claim with id already exists';
+      await expect(resendRefused(w, log, false)).rejects.toThrow(CLAIM_CHECK_FAILED);
+      expect(loadPendingClaim(COL, ADDR)?.claimId).toBe('bafknew1');
+      expect(w.newClaims).toBe(1);
+    });
+
+    it('the first is still in the mempool (sequence mismatch): "not confirmed yet"', async () => {
+      const w = world();
+      const log = 'rpc error: account sequence mismatch, expected 8, got 7: incorrect account sequence';
+      await expect(resendRefused(w, log, false)).rejects.toThrow(CLAIM_NOT_CONFIRMED);
+      expect(loadPendingClaim(COL, ADDR)?.claimId).toBe('bafknew1');
+    });
   });
 
   it('(e) offline during the check: says so, sends nothing, keeps the record; works once back', async () => {

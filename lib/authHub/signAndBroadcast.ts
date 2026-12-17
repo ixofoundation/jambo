@@ -124,9 +124,65 @@ export async function simulateGas(
 }
 
 /**
+ * The chain ran the simulation of this exact transaction and refused it, so a
+ * broadcast would fail the same way: it is never sent. `reason` is
+ * `insufficient_funds` when the chain said so (the message then contains
+ * "insufficient funds", which callers already map to their own copy).
+ * `chainLog` is the chain's own text, for the console only.
+ */
+export class SimulationRejectedError extends Error {
+  readonly reason: 'insufficient_funds' | 'rejected';
+  readonly abciCode: number;
+  readonly chainLog: string;
+
+  constructor(reason: 'insufficient_funds' | 'rejected', abciCode: number, chainLog: string) {
+    super(
+      reason === 'insufficient_funds'
+        ? 'Insufficient funds: the balance does not cover this transaction. Nothing was sent.'
+        : `The network refused this transaction before it was sent (code ${abciCode}). Nothing was sent.`,
+    );
+    Object.setPrototypeOf(this, SimulationRejectedError.prototype);
+    this.name = 'SimulationRejectedError';
+    this.reason = reason;
+    this.abciCode = abciCode;
+    this.chainLog = chainLog;
+  }
+}
+
+// cosmjs `QueryClient.queryAbci` throws exactly this when the node answered the ABCI query with a
+// non-zero code, i.e. the chain itself ran the request. For `Simulate`, the SDK wraps the
+// transaction's own error (codespace sdk, code 6 "unknown request"), e.g. on ixo-5 / pandora-8
+// (cosmos-sdk v0.50.10): "Query failed with (6): rpc error: code = Unknown desc = failed to execute
+// message; message index: 0: spendable balance 0uixo is smaller than …: insufficient funds […]".
+const ABCI_QUERY_FAILED_RE = /^Query failed with \((\d+)\): ([\s\S]*)$/;
+// The node answered, but it cannot simulate at all (no such query route): an outage, not a refusal.
+const SIMULATE_UNSUPPORTED_RE = /unknown query path|no route for|unimplemented|not implemented/i;
+const INSUFFICIENT_FUNDS_RE = /insufficient funds/i;
+
+/**
+ * A simulation failure the chain reported for the transaction itself (it ran it and refused:
+ * insufficient funds, a wrong sequence, an invalid message, …) — or null when the simulation
+ * could not be run (RPC unreachable / timed out / HTTP or JSON-RPC error, no gas info in the
+ * answer, the node lacks the route), which is when the fixed-gas fallback still applies.
+ */
+export function simulationRejection(err: unknown): SimulationRejectedError | null {
+  const message = err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  const match = ABCI_QUERY_FAILED_RE.exec(message);
+  if (!match) return null;
+  const code = Number(match[1]);
+  const log = match[2];
+  if (!Number.isFinite(code) || code === 0 || SIMULATE_UNSUPPORTED_RE.test(log)) return null;
+  return new SimulationRejectedError(INSUFFICIENT_FUNDS_RE.test(log) ? 'insufficient_funds' : 'rejected', code, log);
+}
+
+/**
  * The fee for the transaction: from a simulation of it when the chain answers,
- * else (no query client, the simulation failed, or it reported nothing) from
- * the caller's limit or the fixed per-message estimate.
+ * else (no query client, the simulation could not be run, or it reported
+ * nothing) from the caller's limit or the fixed per-message estimate.
+ *
+ * Throws `SimulationRejectedError` when the chain ran the simulation and
+ * refused the transaction (insufficient funds and every other deterministic
+ * failure): nothing is signed or broadcast then.
  */
 export async function estimateFee(
   queryClient: TxSimulator | null,
@@ -141,7 +197,15 @@ export async function estimateFee(
     const gasUsed = await simulateGas(queryClient, signer, txBodyBytes, sequence);
     return feeForGas(gasFromSimulation(gasUsed));
   } catch (err) {
-    console.warn('signAndBroadcast: gas simulation failed, using the fixed estimate', err);
+    const rejected = simulationRejection(err);
+    if (rejected) {
+      console.warn(
+        'signAndBroadcast: the chain refused the transaction in simulation; not sending it',
+        rejected.chainLog,
+      );
+      throw rejected;
+    }
+    console.warn('signAndBroadcast: gas simulation unavailable, using the fixed estimate', err);
     return feeForGas(fallbackGas(messageCount, gasLimit));
   }
 }
