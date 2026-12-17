@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { prefetchSigner } from 'lib/chain/prefetchSigner';
 
 import { LEGACY_USDC_DENOMS } from '@constants/usdc';
 import { IXO_CHAIN_ID } from '@constants/yellowcard';
@@ -45,7 +46,6 @@ import {
   registerUsdcUpgrade,
 } from 'lib/yellowcard/offrampClient';
 import { lookupIxoTx } from '@utils/ixoTxLookup';
-import { mintOfframpBearer } from '@utils/ucanYellowcard';
 import { type UsdcBalances, getWalletBalances } from '@utils/usdcBalance';
 
 /** Browser storage, or null where it is unavailable (SSR, blocked site data). */
@@ -373,6 +373,8 @@ export interface UsdcUpgrade {
  * it decides the offer and the amount still on its way (`inTransitMicro`).
  */
 export default function useUsdcUpgrade(params: { balances: UsdcBalances | null; onSettled?: () => void }): UsdcUpgrade {
+  // This screen has a signing button: load the signer at idle, not on the first press.
+  useEffect(() => prefetchSigner(), []);
   const { address, did, onSign } = useAuth();
   // The worker requires the upgrade to be signed by the account its UCAN is rooted in.
   const accountMatches = !!address && !!did && did === `did:ixo:${address}`;
@@ -417,6 +419,8 @@ export default function useUsdcUpgrade(params: { balances: UsdcBalances | null; 
 
   const mintBearer = useCallback(async () => {
     if (!did) throw new Error('Not signed in');
+    // The UCAN code loads on use (only when an upgrade is registered or checked).
+    const { mintOfframpBearer } = await import('@utils/ucanYellowcard');
     return mintOfframpBearer(did);
   }, [did]);
   useEffect(() => {

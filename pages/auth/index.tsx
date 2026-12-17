@@ -5,7 +5,8 @@ import GuestGuard from '@components/GuestGuard';
 import { useAuth } from '@hooks/useAuth';
 import { LogInIcon } from '@components/Icons/icons';
 import { loginViaAuthHub, YOMA_SSO_AVAILABLE, type AuthHubLoginOptions } from 'lib/authHub/redirect';
-import { isDevBypass } from 'lib/authHub/devBypass';
+// The flag only: the bypass session code (cosmjs) is never part of this page.
+import { DEV_BYPASS } from 'lib/authHub/config';
 import { rememberSignInPage, takeSwitchAccount } from 'lib/authHub/signInFlow';
 import { markSignInOffered, peekHandOff, peekYref, signInPageAction, type YomaHandOff } from '@utils/yomaLink';
 import ChoiceDialog from '@components/ChoiceDialog/ChoiceDialog';
@@ -261,7 +262,7 @@ export default function AuthPage() {
                 Sign in with IXO
               </button>
             )}
-            {isDevBypass() && (
+            {DEV_BYPASS && (
               <button className='btn btn--light btn--block' onClick={handleDevLogin}>
                 Dev Login (bypass)
               </button>

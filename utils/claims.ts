@@ -1,5 +1,5 @@
 import { BLOCKSYNC_URL, CHAIN_RPC_URL } from '@constants/common';
-import { createQueryClient } from '@ixo/impactxclient-sdk';
+import { createChainQueryClient } from 'lib/chain/query';
 import { store } from '@store/index';
 import { setCollection, setCollections, clearCollections } from '@store/slices/collectionsSlice';
 import gqlQuery from './graphql';
@@ -12,7 +12,7 @@ export async function fetchCollectionByCollectionId(collectionId: string) {
   const cached = store.getState().collections.byId[collectionId];
   if (cached) return cached;
 
-  const queryClient = await createQueryClient(CHAIN_RPC_URL);
+  const queryClient = await createChainQueryClient(CHAIN_RPC_URL);
   const claimCollectionResponse = await queryClient.ixo.claims.v1beta1.collection({ id: collectionId });
   if (!claimCollectionResponse?.collection?.id) {
     throw new Error('Collection not found');

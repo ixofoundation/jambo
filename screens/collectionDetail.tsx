@@ -1,7 +1,8 @@
 import { useState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/router';
 import { GrantAuthorization } from '@ixo/impactxclient-sdk/types/codegen/cosmos/authz/v1beta1/authz';
-import { createQueryClient, createRegistry } from '@ixo/impactxclient-sdk';
+import { createChainQueryClient, decodeClaimAuthorization } from 'lib/chain/query';
+import { prefetchClaimFormSurvey } from './collectionFormSurveyLoader';
 import { createMatrixBidBotClient } from '@ixo/matrixclient-sdk';
 
 import { fetchCollectionByCollectionId, fetchClaimsByCollectionId } from '@utils/claims';
@@ -76,6 +77,8 @@ export default function CollectionDetail({ entityDid, collectionId }: Collection
   }
 
   const cancelledRef = useRef(false);
+  /** A grant check is running; it schedules the next one itself. */
+  const authzInFlightRef = useRef(false);
 
   useEffect(() => {
     cancelledRef.current = false;
@@ -92,13 +95,37 @@ export default function CollectionDetail({ entityDid, collectionId }: Collection
     };
   }, [address, collectionId]);
 
+  // The grant poll runs every 5 s only while the page is visible: hidden, the next check is
+  // dropped; visible again or focused, one check runs at once and the 5 s poll resumes.
+  useEffect(() => {
+    if (!address || !claimCollectionIdRef.current) return;
+    function resume() {
+      if (document.hidden || cancelledRef.current || authzInFlightRef.current) return;
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
+      checkAuthz();
+    }
+    function onVisibilityChange() {
+      if (!document.hidden) return resume();
+      if (timeoutRef.current) clearTimeout(timeoutRef.current);
+      timeoutRef.current = null;
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', resume);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', resume);
+    };
+  }, [address, collectionId]);
+
   async function checkAuthz() {
+    authzInFlightRef.current = true;
     try {
       const col = await fetchCollectionByCollectionId(claimCollectionIdRef.current);
       if (cancelledRef.current) return;
       if (col.admin === address) addAuth('admin');
       else removeAuth('admin');
-      const queryClient = await createQueryClient(CHAIN_RPC_URL);
+      const queryClient = await createChainQueryClient(CHAIN_RPC_URL);
       const [granteeGrants, entity, protocolEntity] = await Promise.all([
         queryClient.cosmos.authz.v1beta1.granteeGrants({ grantee: address }),
         fetchProtocolEntity(col.entity),
@@ -110,7 +137,7 @@ export default function CollectionDetail({ entityDid, collectionId }: Collection
       const linkedResources = protocolEntity?.linkedResource ?? [];
       setHasBcoForm(linkedResources.some((r: any) => r?.id?.includes('#bco')));
       const grants = granteeGrants.grants as GrantAuthorization[];
-      const registry = createRegistry();
+      const registry = { decode: decodeClaimAuthorization };
       const targetCollectionId = claimCollectionIdRef.current;
 
       function grantMatchesCollection(g: GrantAuthorization, typeUrl: string): boolean {
@@ -131,9 +158,10 @@ export default function CollectionDetail({ entityDid, collectionId }: Collection
     } catch {
       // silent fail
     } finally {
+      authzInFlightRef.current = false;
       if (!cancelledRef.current) {
         setAuthzLoading(false);
-        timeoutRef.current = setTimeout(checkAuthz, 5000);
+        if (!document.hidden) timeoutRef.current = setTimeout(checkAuthz, 5000);
       }
     }
   }
@@ -219,6 +247,13 @@ export default function CollectionDetail({ entityDid, collectionId }: Collection
   const contributorBarVisible = activeTab === 'contributor' && (showNewClaimButton || showApplySaButton);
   const showBottomBar = contributorBarVisible;
   const stackedContributorButtons = activeTab === 'contributor' && showNewClaimButton && showApplySaButton;
+
+  // Both buttons open the claim form, which runs on SurveyJS: start that download as soon as
+  // one of them shows, so the form does not wait for it (perf-claim D4).
+  const formButtonShown = showNewClaimButton || showApplySaButton;
+  useEffect(() => {
+    if (formButtonShown) prefetchClaimFormSurvey();
+  }, [formButtonShown]);
 
   // Default tab based on user roles
   useEffect(() => {

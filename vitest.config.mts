@@ -26,6 +26,9 @@ export default defineConfig({
     // The USDC registry is per network; the tests exercise the mainnet one.
     env: { NEXT_PUBLIC_CHAIN_NETWORK: 'mainnet' },
     include: ['**/*.test.ts'],
+    // Veramo's ESM build uses `import … assert { type: 'json' }`, which Node 22+
+    // no longer parses; let Vite transform it (only the claim-signer golden test loads it).
+    server: { deps: { inline: [/@veramo\//] } },
     exclude: ['node_modules/**', '.next/**', '.claude/**'],
   },
 });

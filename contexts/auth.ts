@@ -7,7 +7,8 @@ export interface OnSignOptions {
   memo?: string;
   /** Gas limit used only if simulating the transaction fails (the limit is normally simulated). */
   gas?: number;
-  onSigned?: (txHash: string) => void | Promise<void>;
+  /** `signed.sequence`: the account sequence the tx was signed with (it can land only while the chain is at it). */
+  onSigned?: (txHash: string, signed?: { sequence: number }) => void | Promise<void>;
 }
 
 export interface AuthContextType {

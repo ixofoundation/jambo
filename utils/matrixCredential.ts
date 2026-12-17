@@ -1,7 +1,7 @@
-import { sha256 } from '@cosmjs/crypto';
-import { toHex } from '@cosmjs/encoding';
+import { sha256 } from '@noble/hashes/sha2';
+import { bytesToHex } from '@noble/hashes/utils';
 import type { MatrixClient } from 'matrix-js-sdk';
-import { EventTimeline } from 'matrix-js-sdk';
+import { EVENT_TIMELINE_FORWARDS } from 'lib/matrix/sdkConstants';
 
 import { isRoomEncrypted } from 'lib/matrix/support';
 
@@ -39,7 +39,7 @@ export function readAllCredentialIndexEntries(mxClient: MatrixClient, roomId: st
   try {
     const room = mxClient.getRoom(roomId);
     if (!room) return [];
-    const liveState = room.getLiveTimeline().getState(EventTimeline.FORWARDS);
+    const liveState = room.getLiveTimeline().getState(EVENT_TIMELINE_FORWARDS);
     const stateEvents = liveState?.getStateEvents(INDEX_EVENT_TYPE) ?? [];
     const out: ListedCredential[] = [];
     const seen = new Set<string>();
@@ -85,7 +85,7 @@ export async function waitForCredentialIndexEntry({
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const room = mxClient.getRoom(roomId);
-    const liveState = room?.getLiveTimeline().getState(EventTimeline.FORWARDS);
+    const liveState = room?.getLiveTimeline().getState(EVENT_TIMELINE_FORWARDS);
     const stateEvent = liveState?.getStateEvents(INDEX_EVENT_TYPE, credentialKey);
     const content = stateEvent?.getContent();
     const entries: IndexEntry[] = Array.isArray(content?.entries) ? content.entries : [];
@@ -135,7 +135,7 @@ function readExistingEntries(
   try {
     const room = mxClient.getRoom(roomId);
     if (!room) return [];
-    const liveState = room.getLiveTimeline().getState(EventTimeline.FORWARDS);
+    const liveState = room.getLiveTimeline().getState(EVENT_TIMELINE_FORWARDS);
     const stateEvent = liveState?.getStateEvents(INDEX_EVENT_TYPE, credentialKey);
     if (!stateEvent) return [];
     const content = stateEvent.getContent();
@@ -212,7 +212,7 @@ function canonicalize(value: unknown): unknown {
 export function computeCredentialCid(credential: unknown): string {
   const canonical = JSON.stringify(canonicalize(credential));
   const digest = sha256(new TextEncoder().encode(canonical));
-  return 'sha256:' + toHex(digest);
+  return 'sha256:' + bytesToHex(digest);
 }
 
 // =============================================================================
@@ -255,7 +255,7 @@ function readExistingPiiEntries(mxClient: MatrixClient, roomId: string, protocol
   try {
     const room = mxClient.getRoom(roomId);
     if (!room) return [];
-    const liveState = room.getLiveTimeline().getState(EventTimeline.FORWARDS);
+    const liveState = room.getLiveTimeline().getState(EVENT_TIMELINE_FORWARDS);
     const stateEvent = liveState?.getStateEvents(PII_INDEX_EVENT_TYPE, protocolId);
     if (!stateEvent) return [];
     const content = stateEvent.getContent();
@@ -270,7 +270,7 @@ export function readAllPiiIndexEntries(mxClient: MatrixClient, roomId: string): 
   try {
     const room = mxClient.getRoom(roomId);
     if (!room) return [];
-    const liveState = room.getLiveTimeline().getState(EventTimeline.FORWARDS);
+    const liveState = room.getLiveTimeline().getState(EVENT_TIMELINE_FORWARDS);
     const stateEvents = liveState?.getStateEvents(PII_INDEX_EVENT_TYPE) ?? [];
     const out: PiiIndexEntry[] = [];
     const seen = new Set<string>();
@@ -363,7 +363,7 @@ export async function waitForPiiIndexEntry({
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const room = mxClient.getRoom(roomId);
-    const liveState = room?.getLiveTimeline().getState(EventTimeline.FORWARDS);
+    const liveState = room?.getLiveTimeline().getState(EVENT_TIMELINE_FORWARDS);
     const stateEvent = liveState?.getStateEvents(PII_INDEX_EVENT_TYPE, protocolId);
     const content = stateEvent?.getContent();
     const entries: PiiIndexEntry[] = Array.isArray(content?.entries) ? content.entries : [];
@@ -395,7 +395,7 @@ function readOfframpProfileEntries(mxClient: MatrixClient, roomId: string): Offr
   try {
     const room = mxClient.getRoom(roomId);
     if (!room) return [];
-    const liveState = room.getLiveTimeline().getState(EventTimeline.FORWARDS);
+    const liveState = room.getLiveTimeline().getState(EVENT_TIMELINE_FORWARDS);
     const stateEvent = liveState?.getStateEvents(OFFRAMP_PROFILE_INDEX_EVENT_TYPE, OFFRAMP_PROFILE_STATE_KEY);
     if (!stateEvent) return [];
     const content = stateEvent.getContent();

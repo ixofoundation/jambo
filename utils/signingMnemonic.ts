@@ -1,11 +1,11 @@
-import { utils } from '@ixo/impactxclient-sdk';
+import { generateMnemonic } from '@ixo/impactxclient-sdk/utils/fromMm';
 
 import { encrypt, decrypt } from '@utils/encryption';
 import { generateUserRoomAliasFromAddress } from '@utils/matrix';
 import { cleanUrlString } from '@utils/url';
 
 export function generateSigningMnemonic(): string {
-  return utils.mnemonic.generateMnemonic(24);
+  return generateMnemonic(24);
 }
 
 export async function resolveUserMatrixRoomId(

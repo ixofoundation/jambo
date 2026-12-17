@@ -48,7 +48,7 @@ A second mnemonic is used specifically for **Ed25519 claim signing** (W3C Verifi
 
 - **Generated**: On first claim submission via `generateSigningMnemonic()` (24-word mnemonic)
 - **Encrypted**: With the user's PIN, stored in Matrix room state at `ixo.room.state.secure/encrypted_signing_mnemonic`
-- **Used for**: Deriving an Ed25519 keypair (`deriveEd25519KeyPairFromMnemonic()` in `utils/veramo.ts`), creating a Veramo agent, and signing claim VCs
+- **Used for**: Deriving an Ed25519 keypair (`deriveEd25519KeyPairFromMnemonic()` in `utils/veramo.ts`) that signs claim VCs (`utils/claimSigner.ts`, see [claims.md](claims.md#claim-signer))
 - **Key files**: `utils/signingMnemonic.ts` (generation, fetch, store, decrypt)
 
 ## Credential Storage
@@ -120,7 +120,7 @@ After Matrix login/registration, the user's Yoma SSO profile is synced to Matrix
 
 ## Client Lifecycle and Local Stores
 
-`BackgroundSetupProvider` (`providers/backgroundSetup.tsx`) starts the Data Store client; `createMatrixClient()` and `logoutMatrixClient()` live in `utils/matrix.ts`. The rules below exist because of IXO-5449 (a learner stuck on "the account in the store doesn't match the account in the constructor" on every load).
+`BackgroundSetupProvider` (`providers/backgroundSetup.tsx`) starts the Data Store client. `createMatrixClient()` lives in `lib/matrix/runtime.ts` (see below), `logoutMatrixClient()` in `utils/matrix.ts`. The rules below exist because of IXO-5449 (a learner stuck on "the account in the store doesn't match the account in the constructor" on every load).
 
 ### Per-device crypto store
 
@@ -137,7 +137,14 @@ The rust crypto store (IndexedDB `<prefix>::matrix-sdk-crypto` and `<prefix>::ma
 - Saved Data Store tokens for a different account than the signed-in one (a previous learner on a shared device) are never reattached: the provider resets the local session, then runs the fresh login if a mnemonic is available, or signs out.
 - `setupMatrix` calls `resetLocalMatrixSession()` before `mxLogin()`. It stops every client, drops the secret-storage keys, deletes the Matrix databases (bounded wait) and clears the tokens, so a new device never opens leftovers.
 - Every client `createMatrixClient()` creates is tracked. Any start failure (sync-store startup, `initRustCrypto`, sync `ERROR`) stops the client and closes its sync store before rethrowing, so a failed start never keeps the stores open. `stopAllMatrixClients()` stops them all.
-- `logoutMatrixClient()` runs in this order: capture the credentials, stop all clients, drop the secret-storage keys, **clear the tokens** (early, so they can never survive the auth provider's 8 s safety timeout), clear the session lock, revoke the device on the homeserver with a bare client, then delete the stores (each step bounded).
+- Sign-out (`providers/auth.tsx`) captures the Matrix session and clears the Matrix tokens and the session lock at once, together with the auth secrets, then runs `logoutMatrixClient({ session })`: stop all clients, drop the secret-storage keys, clear the tokens and lock again, revoke the device on the homeserver (a plain `POST /logout`, so sign-out never waits for the Matrix runtime chunk), then delete the stores (each step bounded).
+
+### Runtime chunk, IXO fork and crypto wasm
+
+- All code that needs `matrix-js-sdk` or the crypto wasm at run time is in `lib/matrix/runtime.ts`, loaded only through `loadMatrixRuntime()` (`lib/matrix/runtimeLoader.ts`). The shell-side names in `utils/matrix.ts` (`createMatrixClient`, `mxLogin`, `stopAllMatrixClients`, ...) delegate to it; other modules import SDK types only, and enum values from `lib/matrix/sdkConstants.ts`.
+- A saved session is re-attached when the browser is idle after the first paint, or at once when a screen needs the Data Store. On a fresh login the runtime and the wasm download while the Matrix login runs.
+- The home deck reads its saved choices (account data `in.ixo.yoma.preferences`) before the Data Store is up; choices made in that time are kept per account and replayed on the server value (`utils/deckPrefs.ts`).
+- `matrix-js-sdk` is the IXO fork 45.2.0-ixo.4 and the wasm the IXO build 18.9.2-ixo.1. `lib/matrix/promiseWithResolvers.ts` must stay the first import of the runtime: the SDK calls `Promise.withResolvers`, which older browsers lack. Versions, the wasm build loader and how to upgrade: [performance.md](performance.md#matrix-ixo-fork-and-crypto-wasm).
 
 ### One tab at a time (session lock)
 

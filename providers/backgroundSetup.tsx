@@ -1,6 +1,5 @@
 import { FC, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
-import { HttpApiEvent } from 'matrix-js-sdk';
 import type { MatrixClient } from 'matrix-js-sdk';
 import { BackgroundSetupContext, BackgroundSetupStatus } from '@contexts/backgroundSetup';
 import { useAuth } from '@hooks/useAuth';
@@ -16,21 +15,18 @@ import {
   stopMatrixClient,
 } from '@utils/matrix';
 import { acquireSessionLock, claimSessionLock, releaseSessionLock, SessionLockLostReason } from '@utils/sessionLock';
-import {
-  isMatrixEncryptionReady,
-  repairMatrixEncryption,
-  formatEncryptionDiagnostics,
-} from '@utils/matrixEncryptionRepair';
+// The repair code and the local-currency resolver (with the KYC / credential readers behind it)
+// load on use, after the Data Store is up; only the small error report stays in the app shell.
+import { formatEncryptionDiagnostics } from '@utils/matrixEncryptionDiagnostics';
 import { initialiseDehydrationIfEnabled } from '@utils/dehydration';
-import {
-  fetchEncryptedMnemonicFromRoomBot,
-  fetchEncryptedMnemonicFromRoom,
-  decryptEncryptedMnemonic,
-} from '@utils/roomBotMnemonic';
 import { secret } from '@utils/secrets';
 import { secureLoad, secureReset } from '@utils/storage';
-import { activateDeckPrefs, hydrateDeckPrefsFromMatrix } from '@utils/deckPrefs';
-import { initLocalCurrency } from '@utils/localCurrency';
+import { activateDeckPrefs, hydrateDeckPrefsFromMatrix, prefetchDeckPrefs } from '@utils/deckPrefs';
+import { loadMatrixRuntime } from 'lib/matrix/runtimeLoader';
+import { withReloadHeld } from 'lib/chunkRecovery';
+import { HTTP_API_EVENT_SESSION_LOGGED_OUT } from 'lib/matrix/sdkConstants';
+const loadEncryptionRepair = () => import('@utils/matrixEncryptionRepair');
+const loadLocalCurrency = () => import('@utils/localCurrency');
 import { fetchMatrixProfile } from '@providers/auth';
 import authConstants from '@constants/auth';
 import { track } from 'lib/analytics/client';
@@ -49,6 +45,31 @@ interface RecoveryPending {
 const SESSION_ENDED_MESSAGE = 'Your Data Store session has ended. Please sign in again.';
 const OPEN_IN_ANOTHER_TAB_MESSAGE = 'The Data Store is open in another tab. Close that tab, or use it here.';
 const SETUP_AGAIN_MESSAGE = 'Your Data Store needs to be set up again. Please sign in again.';
+
+/**
+ * Run `cb` once the browser is idle after the first paint (bounded: at most about 2 s later).
+ * Browsers without requestIdleCallback (Safari) run it right after the next frame.
+ */
+function whenIdleAfterPaint(cb: () => void) {
+  const w = window as Window & {
+    requestIdleCallback?: (fn: () => void, opts?: { timeout: number }) => number;
+  };
+  if (typeof w.requestIdleCallback === 'function') {
+    w.requestIdleCallback(cb, { timeout: 2000 });
+  } else {
+    w.requestAnimationFrame(() => setTimeout(cb, 0));
+  }
+}
+
+/**
+ * Whether a re-attach may wait for idle: only the first attempt of a page, and only while nobody
+ * waits for the Data Store. React runs a screen's mount effects before this provider's, so a
+ * screen that awaits the client on mount (awaitCompletion) is already waiting when the re-attach
+ * is set up, before the deferred start exists for it to call.
+ */
+export function mayDeferReattach(s: { firstAttempt: boolean; waiting: number }): boolean {
+  return s.firstAttempt && s.waiting === 0;
+}
 
 export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ children }) => {
   const auth = useAuth();
@@ -78,8 +99,19 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
   const signOutStartedRef = useRef(false);
   const logoutRef = useRef(auth.logout);
   logoutRef.current = auth.logout;
+  // A re-attach waiting for the browser to be idle (see reattachMatrix): calling this starts it now.
+  const startNowRef = useRef<(() => void) | null>(null);
+  const requestStart = useCallback(() => {
+    const startNow = startNowRef.current;
+    startNowRef.current = null;
+    startNow?.();
+  }, []);
 
-  const getMatrixClient = useCallback(() => mxClientRef.current, []);
+  // Anything that needs the client starts a deferred re-attach at once.
+  const getMatrixClient = useCallback(() => {
+    if (!mxClientRef.current) requestStart();
+    return mxClientRef.current;
+  }, [requestStart]);
 
   /** Sign out once per page (session ended, foreign or unusable Data Store session). */
   const signOutOnce = useCallback(async () => {
@@ -168,9 +200,9 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
         console.warn('Data Store session logged out by the homeserver (M_UNKNOWN_TOKEN)');
         handleSessionEnded(mxClient.getDeviceId());
       };
-      mxClient.on(HttpApiEvent.SessionLoggedOut, onSessionLoggedOut);
+      mxClient.on(HTTP_API_EVENT_SESSION_LOGGED_OUT, onSessionLoggedOut);
       detachClientRef.current = () => {
-        mxClient.removeListener(HttpApiEvent.SessionLoggedOut, onSessionLoggedOut);
+        mxClient.removeListener(HTTP_API_EVENT_SESSION_LOGGED_OUT, onSessionLoggedOut);
       };
     },
     [handleSessionEnded],
@@ -212,6 +244,8 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
   }, [status, error]);
 
   const awaitCompletion = useCallback((opts?: { quiet?: boolean }): Promise<void> => {
+    // Something needs the Data Store: a re-attach still waiting for idle starts now.
+    requestStart();
     const current = statusRef.current;
     if (current === 'success' && mxClientRef.current) {
       return Promise.resolve();
@@ -226,7 +260,7 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
     return new Promise<void>((resolve, reject) => {
       awaitersRef.current.push({ resolve, reject });
     });
-  }, []);
+  }, [requestStart]);
 
   // Auto-setup Matrix when user is authenticated.
   // - Fresh login (mnemonic in secure storage): full setup including E2EE bootstrap.
@@ -260,6 +294,9 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
     const attempt = ++attemptRef.current;
     const isCurrent = () => attempt === attemptRef.current;
     setLockConflict(false);
+    // Only the first re-attach of a page waits for idle; Retry and "Use here" start at once.
+    const deferReattach = mayDeferReattach({ firstAttempt: retryCount === 0, waiting: awaitersRef.current.length });
+    startNowRef.current = null;
 
     // Data Store tokens saved for a different account than the one signed in (a previous learner
     // on a shared device: session expiry and the auth migration clear only the auth keys) must
@@ -272,6 +309,15 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
     if (tokensBelongToAnotherAccount) {
       void replaceForeignSession();
     } else if (hasMatrixTokens) {
+      // Read the deck preferences with one plain request, so the deck does not wait for the Data
+      // Store to start (read only; Matrix stays the source of truth once it is up).
+      void prefetchDeckPrefs({
+        baseUrl: secret.baseUrl,
+        accessToken: secret.accessToken,
+        userId: savedUserId,
+        expectedUserId: auth.matrixUserId,
+        forAddress: auth.address,
+      }).catch(() => undefined);
       void reattachMatrix();
     } else if (matrixMnemonic) {
       void setupMatrix(matrixMnemonic);
@@ -334,6 +380,24 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
       setError(null);
       setErrorDetails(null);
 
+      if (deferReattach) {
+        // Keep the main thread for the first screen: start the client when the browser is idle
+        // after the first paint, or at once when something needs it (awaitCompletion,
+        // getMatrixClient, ensureEncryptionReady all call requestStart).
+        await new Promise<void>((resolve) => {
+          let started = false;
+          const start = () => {
+            if (started) return;
+            started = true;
+            if (startNowRef.current === start) startNowRef.current = null;
+            resolve();
+          };
+          startNowRef.current = start;
+          whenIdleAfterPaint(start);
+        });
+        if (!isCurrent()) return;
+      }
+
       try {
         if (!(await acquireSessionLock(handleLockLost))) {
           if (isCurrent()) handleLockedElsewhere();
@@ -355,9 +419,10 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
         fetchMatrixProfile();
         void hydrateDeckPrefsFromMatrix(mxClient).catch((err) => console.warn('Deck prefs hydration failed:', err));
         if (auth.matrixRoomId && auth.address) {
-          void initLocalCurrency(mxClient, auth.matrixRoomId, auth.address).catch((err) =>
-            console.warn('Local currency resolution failed:', err),
-          );
+          const { matrixRoomId, address } = auth;
+          void loadLocalCurrency()
+            .then(({ initLocalCurrency }) => initLocalCurrency(mxClient, matrixRoomId, address))
+            .catch((err) => console.warn('Local currency resolution failed:', err));
         }
       } catch (err: any) {
         if (!isCurrent()) return;
@@ -369,11 +434,19 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
       }
     }
 
-    async function setupMatrix(mnemonic: string) {
+    // Fresh login sets up encryption: never reloaded by chunk recovery while it runs.
+    function setupMatrix(mnemonic: string) {
+      return withReloadHeld(() => setupMatrixNow(mnemonic));
+    }
+
+    async function setupMatrixNow(mnemonic: string) {
       setStatus('running');
       setStatusMessage('Connecting to Data Store...');
       setError(null);
       setErrorDetails(null);
+      // Fresh login starts at once: fetch the Matrix runtime chunk while the lock and the local
+      // reset run (a failed download is retried below and reported like any start error).
+      loadMatrixRuntime().catch(() => undefined);
 
       try {
         if (!(await acquireSessionLock(handleLockLost))) {
@@ -389,6 +462,10 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
         await resetLocalMatrixSession();
         if (!isCurrent()) return;
 
+        const runtime = await loadMatrixRuntime();
+        if (!isCurrent()) return;
+        // Download and compile the crypto wasm while the login request runs.
+        runtime.preloadCryptoWasm();
         setStatusMessage('Logging in to Data Store...');
         await mxLogin({ homeServerUrl, username: auth.matrixUserId!, password: mxPassword });
         if (!isCurrent()) return;
@@ -402,6 +479,7 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
         attachClient(mxClient);
 
         setStatusMessage('Setting up encryption...');
+        const { repairMatrixEncryption } = await loadEncryptionRepair();
         await repairMatrixEncryption(mxClient, mnemonic);
         if (!isCurrent()) return;
 
@@ -419,9 +497,10 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
         fetchMatrixProfile();
         void hydrateDeckPrefsFromMatrix(mxClient).catch((err) => console.warn('Deck prefs hydration failed:', err));
         if (auth.matrixRoomId && auth.address) {
-          void initLocalCurrency(mxClient, auth.matrixRoomId, auth.address).catch((err) =>
-            console.warn('Local currency resolution failed:', err),
-          );
+          const { matrixRoomId, address } = auth;
+          void loadLocalCurrency()
+            .then(({ initLocalCurrency }) => initLocalCurrency(mxClient, matrixRoomId, address))
+            .catch((err) => console.warn('Local currency resolution failed:', err));
         }
       } catch (err: any) {
         if (!isCurrent()) return;
@@ -472,6 +551,9 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
     if (!address) throw new Error('Address missing');
     const sessionMnemonic = secureLoad(authConstants.secretKey.SESSION_MNEMONIC);
     const sessionAuthenticatorId = secureLoad(authConstants.secretKey.SESSION_AUTHENTICATOR_ID);
+    const { fetchEncryptedMnemonicFromRoomBot, fetchEncryptedMnemonicFromRoom } = await import(
+      '@utils/roomBotMnemonic'
+    );
 
     const roomBotUrl = process.env.NEXT_PUBLIC_MATRIX_ROOM_BOT_URL as string | undefined;
     if (roomBotUrl && sessionMnemonic && sessionAuthenticatorId) {
@@ -505,6 +587,7 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
     const mxClient = mxClientRef.current;
     if (!mxClient) throw new Error('Data Store is not ready');
 
+    const { isMatrixEncryptionReady } = await loadEncryptionRepair();
     const check = await isMatrixEncryptionReady(mxClient);
     if (check.ready) return;
 
@@ -541,12 +624,14 @@ export const BackgroundSetupProvider: FC<BackgroundSetupProviderProps> = ({ chil
       throw new Error('No recovery in progress');
     }
     // Throws on bad PIN — caught by PinModal's built-in 3-attempt retry loop.
+    const { decryptEncryptedMnemonic } = await import('@utils/roomBotMnemonic');
     const mnemonic = decryptEncryptedMnemonic(pending.ciphertext, pin);
 
     setPinPrompt(null);
     setStatusMessage('Setting up encryption...');
 
     try {
+      const { repairMatrixEncryption } = await loadEncryptionRepair();
       await repairMatrixEncryption(mxClientRef.current, mnemonic);
       setStatus('success');
       setStatusMessage('Data Store ready');

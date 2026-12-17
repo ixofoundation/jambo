@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/router';
 import { GrantAuthorization } from '@ixo/impactxclient-sdk/types/codegen/cosmos/authz/v1beta1/authz';
-import { createQueryClient, createRegistry } from '@ixo/impactxclient-sdk';
+import { createChainQueryClient, decodeClaimAuthorization } from 'lib/chain/query';
 import { createMatrixBidBotClient } from '@ixo/matrixclient-sdk';
 
 import { useAuth } from '@hooks/useAuth';
@@ -124,13 +124,13 @@ export default function Dashboard() {
         await awaitCompletion();
         if (cancelled) return;
 
-        const queryClient = await createQueryClient(CHAIN_RPC_URL);
+        const queryClient = await createChainQueryClient(CHAIN_RPC_URL);
         const { grants } = await queryClient.cosmos.authz.v1beta1.granteeGrants({ grantee: address });
         const typedGrants = grants as GrantAuthorization[];
 
         const statuses: Record<string, { sa: RoleStatus; ea: RoleStatus }> = {};
         const bidClient = getBidBotClient();
-        const registry = createRegistry();
+        const registry = { decode: decodeClaimAuthorization };
 
         function grantMatchesCollection(g: GrantAuthorization, typeUrl: string, admin: string, colId: string): boolean {
           if (g.authorization?.typeUrl !== typeUrl || g.granter !== admin) return false;

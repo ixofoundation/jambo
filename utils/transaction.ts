@@ -1,6 +1,6 @@
 import { AccountData, OfflineSigner } from '@cosmjs/proto-signing';
 import { assertIsDeliverTxSuccess, DeliverTxResponse, StdFee } from '@cosmjs/stargate';
-import { createSigningClient } from '@ixo/impactxclient-sdk';
+import { createSigningClient } from 'lib/chain/sdkNetwork';
 
 import { CHAIN_RPC_URL } from '@constants/common';
 
