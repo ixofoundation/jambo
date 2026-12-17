@@ -42,7 +42,7 @@ export function isOptimisable(url: string | undefined | null): url is string {
   if (parsed.username || parsed.password || parsed.port) return false;
   if (!HOSTS.has(parsed.hostname)) return false;
   // Our Matrix servers also serve other servers' files: only their own go through
-  // the optimiser. vercel.json refuses the rest on /_next/image itself.
+  // the optimiser. /_next/image itself cannot check the path (Next 12 allows whole hosts).
   if (/mx\.ixo\.earth$/.test(parsed.hostname) && !OWN_MATRIX_MEDIA.test(parsed.pathname)) return false;
   // The optimiser refuses SVG (dangerouslyAllowSVG is off), so do not even try.
   if (/\.svg$/i.test(parsed.pathname)) return false;
