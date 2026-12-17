@@ -20,9 +20,10 @@
  * bundled via imports, the container is reclaimed on re-mount (StrictMode),
  * and the recenter button never re-requests the location or moves the marker.
  */
-// maplibre-gl CSS is imported globally in pages/_app.tsx (pages router).
 import React, { useCallback, useEffect, useRef } from 'react';
 import maplibregl from 'maplibre-gl';
+// The map's own stylesheet loads with the map, not in the app shell (pages/_app.tsx).
+import 'maplibre-gl/dist/maplibre-gl.css';
 import { getHereSatelliteTileUrl, getHereVectorStyleUrl, hasHereConfig } from '@constants/here';
 import { CellPrecision, getCell, getCellBounds, getCellPrecisionZoom, getCellSpans } from './grid.service';
 import { reverseGeocode, type Feature, type FeatureCollection } from './here.service';

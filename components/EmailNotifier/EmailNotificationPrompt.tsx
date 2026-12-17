@@ -5,7 +5,9 @@ import { useAuth } from '@hooks/useAuth';
 import { useAppDispatch, useAppSelector } from '@store/hooks';
 import { setEmailSubscription, resetEmailSubscription } from '@store/slices/emailSubscriptionSlice';
 import { EMAIL_NOTIFIER_URL } from 'lib/emailNotifier/client';
-import { readSubscriptionStatus, subscribeLinkedEmail } from 'lib/emailNotifier/subscribe';
+
+// The subscribe flow (UCAN minting, on-chain key check) loads only when it is used.
+const loadSubscribe = () => import('lib/emailNotifier/subscribe');
 
 const PROMPT_GATE_KEY = 'ixo_email_notif_prompted';
 
@@ -75,6 +77,7 @@ export default function EmailNotificationPrompt() {
     let cancelled = false;
     (async () => {
       try {
+        const { readSubscriptionStatus } = await loadSubscribe();
         const sub = await readSubscriptionStatus({ did, address });
         if (!cancelled) {
           dispatch(setEmailSubscription({ subscribed: sub?.status === 'active', status: sub?.status ?? null }));
@@ -103,6 +106,7 @@ export default function EmailNotificationPrompt() {
     if (!address || !did) return;
     setActivating(true);
     try {
+      const { subscribeLinkedEmail } = await loadSubscribe();
       await subscribeLinkedEmail({ did, address, onSign });
       dispatch(setEmailSubscription({ subscribed: true, status: 'active' }));
       toast.success('Email notifications activated.');

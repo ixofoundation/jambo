@@ -1,10 +1,14 @@
 import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { useRouter } from 'next/router';
-import { createQueryClient, createRegistry, cosmos, ixo } from '@ixo/impactxclient-sdk';
+import dynamic from 'next/dynamic';
+import { MsgExec } from '@ixo/impactxclient-sdk/codegen/cosmos/authz/v1beta1/tx';
+import { Coin } from '@ixo/impactxclient-sdk/codegen/cosmos/base/v1beta1/coin';
+import { MsgEvaluateClaim, MsgSubmitClaim } from '@ixo/impactxclient-sdk/codegen/ixo/claims/v1beta1/tx';
+import { createChainQueryClient, decodeClaimAuthorization } from 'lib/chain/query';
+import { prefetchSigner } from 'lib/chain/prefetchSigner';
+import { holdReload, quietChunkLoad } from 'lib/chunkRecovery';
 import { GrantAuthorization } from '@ixo/impactxclient-sdk/types/codegen/cosmos/authz/v1beta1/authz';
 import { createMatrixBidBotClient, createMatrixClaimBotClient } from '@ixo/matrixclient-sdk';
-import { Model } from 'survey-core';
-import { Survey } from 'survey-react-ui';
 
 import {
   fetchCollectionByCollectionId,
@@ -21,20 +25,13 @@ import { CHAIN_RPC_URL } from '@constants/common';
 import { TRANSACTION_TYPES } from '@constants/transaction';
 import { fetchProtocolEntity } from '@utils/entity';
 import { getAdditionalInfo, getServiceEndpoint, cleanUrlString, getCachedTemplate } from '@utils/url';
-import { themeJson } from '@constants/surveyTheme';
-import {
-  configureFileQuestions,
-  createAttachUploadHandler,
-  createAttachDownloadHandler,
-} from '@constants/surveyDefaultConfig';
-import { createAttachPdfPreviewHandler } from '@constants/surveyPdfPreview';
-import '../lib/here'; // registers the `map-grid-selector` SurveyJS question type
+import { loadClaimFormSurvey, type ClaimFormSurvey } from './collectionFormSurveyLoader';
 import { secret } from '@utils/secrets';
 import { secureLoad } from '@utils/storage';
 import authConstants from '@constants/auth';
 import { CLAIM_VIEW_MESSAGES, claimViewFallback, type ClaimViewFallback } from '@utils/claimViewError';
 import { withMatrixOpenIdRetry } from '@utils/matrix';
-import { deriveEd25519KeyPairFromMnemonic, createVeramoAgent, signClaimCredential } from '@utils/veramo';
+import { deriveEd25519KeyPairFromMnemonic } from '@utils/veramo';
 import { hasEd25519VerificationMethod, buildAddEd25519VerificationMsg } from '@utils/did';
 import { ensureEd25519VerificationMethod } from '@utils/ensureSigningKey';
 import base58 from 'bs58';
@@ -42,18 +39,47 @@ import { useAppSelector, useAppDispatch } from '@store/hooks';
 import { saveDraft, clearDraft } from '@store/slices/claimDraftsSlice';
 import { setVctTemplate, setBcoTemplate, setBevTemplate } from '@store/slices/protocolsSlice';
 import { toast } from 'react-toastify';
-import SubclaimModal from '@components/SubclaimModal/SubclaimModal';
-import ApprovePaymentSourceClaimModal from '@components/ApprovePaymentSourceClaimModal/ApprovePaymentSourceClaimModal';
 import { templateRequiresBaseClaim } from '@utils/surveyTemplate';
 import { registerSubclaimLinkage, refreshClaimStatus } from '../lib/yomaWorker/client';
 import { APPROVE_PAYMENT_SOURCE_COLLECTIONS, isApprovePaymentCollection } from '@constants/approvePayment';
 import { buildApprovePaymentPrefill, fetchSourceClaimData, stripPrefilledIdentity } from '@utils/approvePayment';
+import {
+  answersFingerprint,
+  checkPendingClaim,
+  clearPendingClaim,
+  CLAIM_ALREADY_SUBMITTED,
+  CLAIM_ALREADY_SUBMITTED_EARLIER,
+  CLAIM_CHECK_FAILED,
+  CLAIM_CHECKING_LABEL,
+  CLAIM_NOT_CONFIRMED_ON_OPEN,
+  CLAIM_OFFER_RESEND,
+  CLAIM_OFFER_RESEND_BUTTON,
+  CLAIM_OFFER_RESEND_TITLE,
+  CLAIM_SENT_EARLIER,
+  isClaimSubmitNotice,
+  loadPendingClaim,
+  submitClaimOnce,
+  submittedClaimOf,
+  submittedDraftsKey,
+} from '@utils/claimSubmission';
 import { type KycPrefill, loadApprovePaymentIdentity } from '@utils/kycPrefill';
 import { baseToDisplay, denomDisplay, displayToBase } from '@utils/denomAmount';
 import { track } from 'lib/analytics/client';
 import { AnalyticsEvents } from 'lib/analytics/events';
 
 const BASE_CLAIM_CID_FIELD = 'ixo:baseClaimCID';
+
+// The two sheets are only needed by some collections: load them on demand (preloaded as soon as
+// the form knows it needs them, see below). Rendering nothing until the chunk is in keeps them
+// from appearing half-styled; they mount exactly as before, so their focus handling is unchanged.
+const loadSubclaimModal = () => import('@components/SubclaimModal/SubclaimModal');
+const loadApprovePaymentSourceClaimModal = () =>
+  import('@components/ApprovePaymentSourceClaimModal/ApprovePaymentSourceClaimModal');
+const SubclaimModal = dynamic(loadSubclaimModal, { ssr: false, loading: () => null });
+const ApprovePaymentSourceClaimModal = dynamic(loadApprovePaymentSourceClaimModal, {
+  ssr: false,
+  loading: () => null,
+});
 
 interface CollectionFormProps {
   entityDid: string;
@@ -115,6 +141,14 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
   const bidBotClientRef = useRef<ReturnType<typeof createMatrixBidBotClient>>();
   const claimBotClientRef = useRef<ReturnType<typeof createMatrixClaimBotClient>>();
   const surveyHasChangesRef = useRef(false);
+  // Set when the form is left after finding its claim already on chain: no draft is saved after that.
+  const leavingRef = useRef(false);
+  // The draft's id (claimDraftsSlice), to see that another tab already submitted this draft.
+  const draftIdRef = useRef<string | undefined>(undefined);
+  // True while this tab submits; set when the person chose to send the earlier answers again.
+  const inFlightRef = useRef(false);
+  const resendEarlierRef = useRef(false);
+  const [offerResend, setOfferResend] = useState(false);
   const baseClaimCIDRef = useRef<string | null>(null);
   const subclaimBlockReasonRef = useRef<typeof subclaimBlockReason>(null);
   const requiresBaseClaimRef = useRef(false);
@@ -138,6 +172,8 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
   const kycProfileRef = useRef<KycPrefill | null>(null);
   const approvePaymentPrefillAppliedRef = useRef(false);
 
+  // Submit signs on chain: warm the signing code at idle so the press does not wait for it.
+  useEffect(() => prefetchSigner(), []);
   useEffect(() => {
     baseClaimCIDRef.current = baseClaimCID;
   }, [baseClaimCID]);
@@ -151,6 +187,36 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
   const collectionUrl = closeUrl ?? `/entities/${entityDid}/claimCollections/${collectionId}`;
 
   const hasDraft = !!draft && draft.surveyMode === surveyMode;
+  draftIdRef.current = hasDraft ? draft?.draftId : undefined;
+
+  // SurveyJS code: requested on mount, in parallel with the template request in loadForm().
+  // Set exactly once, so the survey model below is built once and never replaced.
+  const [surveyLib, setSurveyLib] = useState<ClaimFormSurvey | null>(null);
+  const [surveyLibFailed, setSurveyLibFailed] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    loadClaimFormSurvey().then(
+      (lib) => {
+        if (!cancelled) setSurveyLib(lib);
+      },
+      (err) => {
+        console.error('Failed to load the claim form code:', err);
+        if (!cancelled) setSurveyLibFailed(true);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Preload the sheets as soon as the form knows it needs them.
+  useEffect(() => {
+    // Preloads are quiet: a failure never reloads; the sheet's own load recovers as usual.
+    if (approvePaymentActive) quietChunkLoad(loadApprovePaymentSourceClaimModal).catch(() => {});
+  }, [approvePaymentActive]);
+  useEffect(() => {
+    if (requiresBaseClaim) quietChunkLoad(loadSubclaimModal).catch(() => {});
+  }, [requiresBaseClaim]);
 
   // Load survey CSS
   useEffect(() => {
@@ -169,9 +235,9 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
     (async () => {
       try {
         const col = await fetchCollectionByCollectionId(collectionId);
-        const queryClient = await createQueryClient(CHAIN_RPC_URL);
+        const queryClient = await createChainQueryClient(CHAIN_RPC_URL);
         const granteeGrants = await queryClient.cosmos.authz.v1beta1.granteeGrants({ grantee: address });
-        const registry = createRegistry();
+        const registry = { decode: decodeClaimAuthorization };
         const grants = granteeGrants.grants as GrantAuthorization[];
         const hasEval = grants?.find((g) => {
           if (g.authorization?.typeUrl !== TRANSACTION_TYPES.EvaluateClaimAuthorization || g.granter !== col.admin)
@@ -200,6 +266,70 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
   useEffect(() => {
     loadForm();
   }, []);
+
+  // The form opens while a submission may be on its way (the app was closed or reloaded after it was
+  // sent): first find out what happened to it (utils/claimSubmission). The overlay keeps Submit out
+  // of reach meanwhile; Submit checks again in any case.
+  // This draft was submitted in another tab: say so and leave, instead of sending it again.
+  function leaveAsSubmitted() {
+    leavingRef.current = true;
+    dispatch(clearDraft(collectionId));
+    toast.success(CLAIM_ALREADY_SUBMITTED);
+    router.push(collectionUrl);
+  }
+  useEffect(() => {
+    if (surveyMode !== 'claim' || !address) return;
+    if (submittedClaimOf(collectionId, address, draftIdRef.current)) {
+      leaveAsSubmitted();
+      return;
+    }
+    const key = submittedDraftsKey(collectionId);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== key || inFlightRef.current || leavingRef.current) return;
+      if (submittedClaimOf(collectionId, address, draftIdRef.current)) leaveAsSubmitted();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [address]);
+
+  useEffect(() => {
+    if (surveyMode !== 'claim' || !address) return;
+    if (submittedClaimOf(collectionId, address, draftIdRef.current)) return;
+    const pending = loadPendingClaim(collectionId, address);
+    if (!pending) return;
+    // A sub-claim keeps the base claim it was signed with, so its answers stay the ones signed.
+    if (pending.parentClaimId && pending.parentCollectionId) {
+      parentCollectionIdRef.current = pending.parentCollectionId;
+      setBaseClaimCID((current) => current ?? pending.parentClaimId ?? null);
+    }
+    let cancelled = false;
+    const releaseReload = holdReload();
+    setSubmitting({ active: true, label: CLAIM_CHECKING_LABEL });
+    checkPendingClaim(pending)
+      .then((outcome) => {
+        if (cancelled) return;
+        if (outcome === 'landed') {
+          leavingRef.current = true;
+          clearPendingClaim(collectionId);
+          dispatch(clearDraft(collectionId));
+          toast.success(CLAIM_ALREADY_SUBMITTED);
+          router.push(collectionUrl);
+        } else if (outcome === 'unknown') {
+          toast.info(CLAIM_NOT_CONFIRMED_ON_OPEN);
+        } else if (outcome === 'unavailable') {
+          toast.error(CLAIM_CHECK_FAILED);
+        }
+      })
+      .finally(() => {
+        releaseReload();
+        if (!cancelled) setSubmitting({ active: false, label: '' });
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [address]);
 
   // Approve-payment prefetch — runs once when this is the approve-payment collection.
   // Resolves the user's source claim across all configured source collections
@@ -513,7 +643,7 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
       const amountField =
         status === 'approve' && customAmount && Number(customAmount.amount) > 0
           ? [
-              cosmos.base.v1beta1.Coin.fromPartial({
+              Coin.fromPartial({
                 denom: customAmount.denom,
                 amount: customAmount.amount,
               }),
@@ -522,12 +652,12 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
 
       const message = {
         typeUrl: '/cosmos.authz.v1beta1.MsgExec',
-        value: cosmos.authz.v1beta1.MsgExec.fromPartial({
+        value: MsgExec.fromPartial({
           grantee: address,
           msgs: [
             {
               typeUrl: '/ixo.claims.v1beta1.MsgEvaluateClaim',
-              value: ixo.claims.v1beta1.MsgEvaluateClaim.encode({
+              value: MsgEvaluateClaim.encode({
                 claimId: viewClaimId,
                 collectionId: collectionId,
                 oracle: did,
@@ -562,23 +692,28 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
     }
   }
 
+  // Drafts are persisted (redux-persist). The identity fields the approve-payment form takes from the
+  // person's verified identity stay out of them: they are filled in again each time the form opens.
+  // The same answers are fingerprinted for a pending submission (utils/claimSubmission).
+  function answersToKeep(data: Record<string, any>): Record<string, any> {
+    return approvePaymentActive
+      ? stripPrefilledIdentity(
+          data,
+          buildApprovePaymentPrefill(
+            sourceClaimDataRef.current,
+            piiDataRef.current?.pii ?? null,
+            kycProfileRef.current,
+          ),
+        )
+      : { ...data };
+  }
+
   const handleSurveyValueChanged = useCallback(
     (sender: any) => {
       surveyHasChangesRef.current = true;
+      if (leavingRef.current) return;
       if (surveyTemplate && surveyMode) {
-        // Drafts are persisted (redux-persist). The identity fields the
-        // approve-payment form takes from the person's verified identity stay
-        // out of them: they are filled in again each time the form opens.
-        const surveyData = approvePaymentActive
-          ? stripPrefilledIdentity(
-              sender.data,
-              buildApprovePaymentPrefill(
-                sourceClaimDataRef.current,
-                piiDataRef.current?.pii ?? null,
-                kycProfileRef.current,
-              ),
-            )
-          : { ...sender.data };
+        const surveyData = answersToKeep(sender.data);
         dispatch(
           saveDraft({
             collectionId,
@@ -596,7 +731,15 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
   );
 
   const survey = useMemo(() => {
-    if (!surveyTemplate || !surveyMode) return undefined;
+    if (!surveyTemplate || !surveyMode || !surveyLib) return undefined;
+    const {
+      Model,
+      themeJson,
+      configureFileQuestions,
+      createAttachUploadHandler,
+      createAttachDownloadHandler,
+      createAttachPdfPreviewHandler,
+    } = surveyLib;
     try {
       const parsed = JSON.parse(surveyTemplate);
       const templateData = parsed?.question ?? parsed;
@@ -658,22 +801,37 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
         }
       }
 
+      // Submission gated until user picks a base claim and pre-flight passes
+      function subclaimGateMessage(): string | null {
+        if (!requiresBaseClaimRef.current || (!subclaimBlockReasonRef.current && baseClaimCIDRef.current)) return null;
+        return subclaimBlockReasonRef.current
+          ? 'This subcollection cannot be submitted (see message in the base-claim sheet).'
+          : 'Please select a base claim before submitting.';
+      }
+
       function preventComplete(sender: any, options: any) {
         options.allowComplete = false;
-        if (requiresBaseClaimRef.current && (subclaimBlockReasonRef.current || !baseClaimCIDRef.current)) {
-          // Submission gated until user picks a base claim and pre-flight passes
-          toast.error(
-            subclaimBlockReasonRef.current
-              ? 'This subcollection cannot be submitted (see message in the base-claim sheet).'
-              : 'Please select a base claim before submitting.',
-          );
+        // A submission that may be on its way is checked first: the gate applies only to signing new
+        // answers (the first claim may have used up the person's quota or this base claim).
+        const gate = surveyMode === 'claim' && loadPendingClaim(collectionId, address) ? null : subclaimGateMessage();
+        if (gate) {
+          toast.error(gate);
           return;
         }
         submitForm(sender);
       }
 
+      // While a submission runs, a second tap on the button does nothing.
+      function holdWhileSubmitting(_sender: any, options: any) {
+        options.allowComplete = false;
+      }
+
       async function submitForm(sender: any) {
+        inFlightRef.current = true;
+        const resendEarlier = resendEarlierRef.current;
+        resendEarlierRef.current = false;
         model.onCompleting.remove(preventComplete);
+        model.onCompleting.add(holdWhileSubmitting);
         model.completeText = 'Submitting...';
         setSubmitting({ active: true, label: 'Preparing submission...' });
         // Analytics (portal-compatible claim-flow events). Only the on-chain
@@ -681,6 +839,9 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
         const submissionProps = { flowType: 'claim-submission' as const, entityDid, collectionId };
         let claimSubmissionStarted = false;
         let claimSubmissionReported = false;
+        // A failed code download must never reload the page mid-submit (it would lose the
+        // answers and could leave a claim half sent); the chunk notice is shown instead.
+        const releaseReload = holdReload();
         try {
           await awaitCompletion();
           if (surveyMode === 'bco' || surveyMode === 'bev') {
@@ -694,74 +855,100 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
           } else {
             claimSubmissionStarted = true;
             track(AnalyticsEvents.EditorFlowSubmissionAttempted, submissionProps);
-            setSubmitting({ active: true, label: 'Preparing signing key...' });
-            const edMnemonic = secureLoad(authConstants.secretKey.ED_SIGNING_MNEMONIC);
-            if (!edMnemonic) throw new Error('Ed25519 signing mnemonic not available — please sign in again');
+            // One claim per submission, also after a send that was not confirmed (utils/claimSubmission):
+            // a pending one is checked first and, if it may still land, sent again with the SAME claim id.
+            const result = await submitClaimOnce({
+              collectionId,
+              address,
+              answersHash: answersFingerprint(answersToKeep(sender.data)),
+              draftId: draftIdRef.current,
+              resendEarlier,
+              onChecking: () => setSubmitting({ active: true, label: CLAIM_CHECKING_LABEL }),
+              newClaim: async () => {
+                const gate = subclaimGateMessage();
+                if (gate) throw new Error(gate);
+                setSubmitting({ active: true, label: 'Preparing signing key...' });
+                const edMnemonic = secureLoad(authConstants.secretKey.ED_SIGNING_MNEMONIC);
+                if (!edMnemonic) throw new Error('Ed25519 signing mnemonic not available — please sign in again');
 
-            const keyPair = deriveEd25519KeyPairFromMnemonic(edMnemonic);
-            const pubKeyBase58 = base58.encode(keyPair.publicKey);
+                const keyPair = deriveEd25519KeyPairFromMnemonic(edMnemonic);
+                const pubKeyBase58 = base58.encode(keyPair.publicKey);
 
-            const hasVm = await hasEd25519VerificationMethod(did, pubKeyBase58);
-            if (!hasVm) {
-              setSubmitting({ active: true, label: 'Registering signing key...' });
-              const addVmMsg = buildAddEd25519VerificationMsg(did, keyPair.publicKey, address);
-              await onSign([addVmMsg]);
-            }
+                const hasVm = await hasEd25519VerificationMethod(did, pubKeyBase58);
+                if (!hasVm) {
+                  setSubmitting({ active: true, label: 'Registering signing key...' });
+                  const addVmMsg = buildAddEd25519VerificationMsg(did, keyPair.publicKey, address);
+                  await onSign([addVmMsg]);
+                }
 
-            const agent = await createVeramoAgent(keyPair, did);
-            const signedVC = await signClaimCredential(agent, did, sender.data);
+                const { signClaimCredential } = await import('@utils/claimSigner');
+                const signedVC = await signClaimCredential(keyPair, did, sender.data);
 
-            setSubmitting({ active: true, label: 'Uploading claim...' });
-            const client = getClaimBotClient();
-            const col = await fetchCollectionByCollectionId(collectionId);
-            const response = await withMatrixOpenIdRetry((token) =>
-              client!?.claim.v1beta1.saveClaim(collectionId, JSON.stringify(signedVC), token, did),
-            );
-            if (!response.data.cid) throw new Error('Failed to submit claim');
-
-            if (requiresBaseClaimRef.current && parentCollectionIdRef.current && baseClaimCIDRef.current) {
-              await registerSubclaimLinkage({
-                parentCollectionId: parentCollectionIdRef.current,
-                parentClaimId: baseClaimCIDRef.current,
-                subClaimCollectionId: collectionId,
-                subClaimId: response.data.cid as string,
-                agentDid: did,
-              });
-            }
-
-            setSubmitting({ active: true, label: 'Submitting to blockchain...' });
-            const message = {
-              typeUrl: '/cosmos.authz.v1beta1.MsgExec',
-              value: cosmos.authz.v1beta1.MsgExec.fromPartial({
-                grantee: address,
-                msgs: [
-                  {
-                    typeUrl: '/ixo.claims.v1beta1.MsgSubmitClaim',
-                    value: ixo.claims.v1beta1.MsgSubmitClaim.encode({
-                      adminAddress: col.admin as string,
-                      agentAddress: address,
-                      agentDid: did,
-                      claimId: response.data.cid as string,
-                      collectionId: collectionId,
-                      useIntent: false,
-                      amount: [],
-                      cw20Payment: [],
-                      cw1155Payment: [],
-                    }).finish(),
-                  },
-                ] as any[],
-              }),
-            };
-            await onSign([message]);
-            track(AnalyticsEvents.EditorFlowSubmitted, { ...submissionProps, claimId: response.data.cid as string });
+                setSubmitting({ active: true, label: 'Uploading claim...' });
+                const client = getClaimBotClient();
+                const response = await withMatrixOpenIdRetry((token) =>
+                  client!?.claim.v1beta1.saveClaim(collectionId, JSON.stringify(signedVC), token, did),
+                );
+                if (!response.data.cid) throw new Error('Failed to submit claim');
+                const parent =
+                  requiresBaseClaimRef.current && parentCollectionIdRef.current && baseClaimCIDRef.current
+                    ? { parentClaimId: baseClaimCIDRef.current, parentCollectionId: parentCollectionIdRef.current }
+                    : {};
+                return { claimId: response.data.cid as string, ...parent };
+              },
+              link: (rec) =>
+                registerSubclaimLinkage({
+                  parentCollectionId: rec.parentCollectionId!,
+                  parentClaimId: rec.parentClaimId!,
+                  subClaimCollectionId: collectionId,
+                  subClaimId: rec.claimId,
+                  agentDid: did,
+                }),
+              broadcast: async (claimIdToSend, onSigned) => {
+                setSubmitting({ active: true, label: 'Submitting to blockchain...' });
+                const col = await fetchCollectionByCollectionId(collectionId);
+                const message = {
+                  typeUrl: '/cosmos.authz.v1beta1.MsgExec',
+                  value: MsgExec.fromPartial({
+                    grantee: address,
+                    msgs: [
+                      {
+                        typeUrl: '/ixo.claims.v1beta1.MsgSubmitClaim',
+                        value: MsgSubmitClaim.encode({
+                          // SDK 3.x field; encode() needs it set, '' is not written (same bytes).
+                          memberAddress: '',
+                          adminAddress: col.admin as string,
+                          agentAddress: address,
+                          agentDid: did,
+                          claimId: claimIdToSend,
+                          collectionId: collectionId,
+                          useIntent: false,
+                          amount: [],
+                          cw20Payment: [],
+                          cw1155Payment: [],
+                        }).finish(),
+                      },
+                    ] as any[],
+                  }),
+                };
+                await onSign([message], undefined, { onSigned });
+              },
+            });
+            track(AnalyticsEvents.EditorFlowSubmitted, { ...submissionProps, claimId: result.claimId });
             claimSubmissionReported = true;
-            if (requiresBaseClaimRef.current && baseClaimCIDRef.current) {
+            const baseClaim = result.parentClaimId ?? (requiresBaseClaimRef.current ? baseClaimCIDRef.current : null);
+            if (baseClaim) {
               // Fire-and-forget: nudges the worker to refresh the new linkage's status against the chain
-              refreshClaimStatus(baseClaimCIDRef.current);
+              refreshClaimStatus(baseClaim);
             }
+            // Say which answers were sent when they are not the ones on screen.
+            if (result.otherTab) toast.success(CLAIM_ALREADY_SUBMITTED);
+            else if (result.already && result.answersChanged) toast.success(CLAIM_ALREADY_SUBMITTED_EARLIER);
+            else if (result.answersChanged) toast.success(CLAIM_SENT_EARLIER);
           }
           // Success — clear draft and navigate back
           setSubmitting({ active: false, label: '' });
+          model.onCompleting.remove(holdWhileSubmitting);
           // Detach auto-save before clearing so doComplete() can't re-save the draft we just cleared.
           model.onValueChanged.remove(handleSurveyValueChanged);
           dispatch(clearDraft(collectionId));
@@ -775,10 +962,16 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
             });
           }
           setSubmitting({ active: false, label: '' });
-          toast.error((err as Error).message);
+          // Changed answers and the earlier claim has not arrived: offer to send it again (dialog).
+          if (isClaimSubmitNotice(err) && err.kind === 'offer_resend') setOfferResend(true);
+          else toast.error((err as Error).message);
           console.error('error', err);
           model.completeText = 'Try again';
+          model.onCompleting.remove(holdWhileSubmitting);
           model.onCompleting.add(preventComplete);
+        } finally {
+          inFlightRef.current = false;
+          releaseReload();
         }
       }
 
@@ -792,7 +985,7 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
       console.error('Failed to initialize survey model:', err);
       return undefined;
     }
-  }, [surveyTemplate, surveyMode, viewClaimData]);
+  }, [surveyTemplate, surveyMode, viewClaimData, surveyLib]);
 
   // Clean up value change listener when survey is destroyed
   useEffect(() => {
@@ -890,6 +1083,7 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
   function handleConfirmDiscard() {
     setCloseConfirmVisible(false);
     dispatch(clearDraft(collectionId));
+    clearPendingClaim(collectionId);
     leaveForm();
   }
 
@@ -924,7 +1118,10 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
         }}
       >
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: 'var(--bg-primary)' }}>
-          {formLoading || approvePaymentPrefetching || approvePaymentError ? (
+          {formLoading ||
+          approvePaymentPrefetching ||
+          approvePaymentError ||
+          (!viewFallback && !formError && !surveyLib && !surveyLibFailed) ? (
             <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <div
                 style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}
@@ -1048,7 +1245,7 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
                 </button>
               </div>
             </div>
-          ) : !survey ? (
+          ) : !survey || !surveyLib ? (
             <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <div style={{ textAlign: 'center' }}>
                 <p style={{ fontSize: '14px', color: 'var(--text-secondary)', marginBottom: '16px' }}>
@@ -1075,7 +1272,7 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
               <div style={{ flex: 1, overflow: 'auto' }}>
                 <div style={{ maxWidth: 'var(--max-width)', margin: '0 auto', width: '100%' }}>
                   {/* @ts-ignore */}
-                  <Survey model={survey} />
+                  <surveyLib.Survey model={survey} />
                 </div>
               </div>
             </>
@@ -1210,6 +1407,83 @@ export default function CollectionForm({ entityDid, collectionId, formType, clai
               to { transform: rotate(360deg); }
             }
           `}</style>
+        </div>
+      )}
+
+      {/* Changed answers while the earlier claim has not arrived: send the earlier answers again? */}
+      {offerResend && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1200,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: 'rgba(0, 0, 0, 0.6)',
+            backdropFilter: 'blur(4px)',
+          }}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setOfferResend(false);
+          }}
+        >
+          <div
+            role='dialog'
+            aria-label={CLAIM_OFFER_RESEND_TITLE}
+            style={{
+              width: '100%',
+              maxWidth: '300px',
+              margin: '0 20px',
+              borderRadius: '14px',
+              backgroundColor: 'var(--bg-secondary)',
+              overflow: 'hidden',
+            }}
+          >
+            <div style={{ padding: '20px 20px 16px', textAlign: 'center' }}>
+              <p style={{ margin: '0 0 4px', fontSize: '16px', fontWeight: 600, color: 'var(--text-primary)' }}>
+                {CLAIM_OFFER_RESEND_TITLE}
+              </p>
+              <p style={{ margin: 0, fontSize: '14px', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                {CLAIM_OFFER_RESEND}
+              </p>
+            </div>
+            <div style={{ borderTop: '1px solid var(--border-color)' }}>
+              <button
+                onClick={() => {
+                  setOfferResend(false);
+                  resendEarlierRef.current = true;
+                  survey?.completeLastPage();
+                }}
+                style={{
+                  width: '100%',
+                  padding: '14px',
+                  border: 'none',
+                  borderBottom: '1px solid var(--border-color)',
+                  backgroundColor: 'transparent',
+                  cursor: 'pointer',
+                  fontSize: '15px',
+                  fontWeight: 500,
+                  color: 'var(--accent-color)',
+                }}
+              >
+                {CLAIM_OFFER_RESEND_BUTTON}
+              </button>
+              <button
+                onClick={() => setOfferResend(false)}
+                style={{
+                  width: '100%',
+                  padding: '14px',
+                  border: 'none',
+                  backgroundColor: 'transparent',
+                  cursor: 'pointer',
+                  fontSize: '15px',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                Not now
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

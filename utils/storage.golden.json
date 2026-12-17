@@ -1,0 +1,35 @@
+{
+ "generatedBy": "utils/storage.ts at da1a8c5 (crypto-js 4.2.0 full build, secure-web-storage 1.0.2), 16 Dec 2026",
+ "items": [
+  {
+   "key": "auth_ixo_session_mnemonic",
+   "value": "abandon ability able about above absent absorb abstract absurd abuse access accident",
+   "hashedKey": "69e5b9f595bede64ad42a53be495e82dab3a70b74304580535435fdbef434436",
+   "stored": "U2FsdGVkX189RiTBIDWBlA8JPE6Dgf7eYYpdoXuPTXrouytT5158/ELWA175ogXXAOCyGIBkKKumIL5PyGcfZx1kSmGzKrNhPKgcVrR3rWCKAQMD10dPvMNz1Xn72m9W0SJZQwrtddEKlXRP5hEukfAYr3YtafFGnA4hPjrR7eE="
+  },
+  {
+   "key": "auth_ixo_address",
+   "value": "ixo1abc",
+   "hashedKey": "214fec07df53ec195bafaf4e3f9d8019a46b72d783651fd5bb8ed68238b28810",
+   "stored": "U2FsdGVkX1/SNXjhAbHTERvqlj+VZGeUj+yXg6lnPFBakc2X5mFLCxBEf6AIX/Jj"
+  },
+  {
+   "key": "auth_ixo_display_name",
+   "value": "Zoë Ñandú 漢字 😀",
+   "hashedKey": "fbe9db0b1e2627b577ab4c0906327d35f0ec60c4f820a40d5b1f70722bc73e4d",
+   "stored": "U2FsdGVkX1+XVv+EIDyocK3SXFn06bMSxlXtBEpjYKqWmWR0oH8Z1Fjh6RMQKZUkg3cg+Tpfx07cDYiPIGJkHQ=="
+  },
+  {
+   "key": "auth_ixo_session_created_at",
+   "value": "1765900000000",
+   "hashedKey": "fd58ac21dbea4ba8ea5a89ad7d06350e6f6a1c08ad495fc59c9454f2dd91c8b4",
+   "stored": "U2FsdGVkX1/jfYlUXA5O15/E0eXDgS0ppe4R9oSIHZDAo/l2Wxj9kmvujbWvn8Z4"
+  },
+  {
+   "key": "mx_ixo_access_token",
+   "value": "syt_ZGlkLWl4by1peG8x_abcdefghijklmnopqrst_0AbCdE",
+   "hashedKey": "af83813ba5b4a31ff396e9af80284088598a64e7b227f483e2adf3bfab4120a8",
+   "stored": "U2FsdGVkX19e8un5y3+OTfFeQ1mk1fiiTUCcRuVsi/L6uDr/WnIYQUmqhGodPdyx4qX6BCLa6EaRxWMSbN01lg0Z0xp+7fzRBY6+NLsD9Ki8tsqKdrUYYFy/V1+SFUUB"
+  }
+ ]
+}

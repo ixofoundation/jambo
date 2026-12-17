@@ -11,12 +11,11 @@ const mocks = vi.hoisted(() => ({
   broadcastTx: vi.fn(),
 }));
 
-vi.mock('@ixo/impactxclient-sdk', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@ixo/impactxclient-sdk')>();
+vi.mock('lib/chain/sdkNetwork', async () => {
+  const { createRegistry } = await import('@ixo/impactxclient-sdk');
   return {
-    ...actual,
     createSigningClient: async () => ({
-      registry: actual.createRegistry(),
+      registry: createRegistry(),
       getSequence: async () => ({ accountNumber: 7, sequence: 11 }),
       getChainId: async () => 'ixo-5',
       sign: mocks.sign,

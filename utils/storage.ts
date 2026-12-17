@@ -1,5 +1,12 @@
 import SecureStorage from 'secure-web-storage';
-import CryptoJS from 'crypto-js';
+// Only the parts used (AES with a passphrase, SHA-256, UTF-8), not the whole
+// crypto-js build. Same output: records saved by earlier versions still load
+// (utils/storage.test.ts).
+import AES from 'crypto-js/aes';
+import SHA256 from 'crypto-js/sha256';
+import Utf8 from 'crypto-js/enc-utf8';
+
+const CryptoJS = { AES, SHA256, enc: { Utf8 } };
 
 // =================================================================================================
 // LOCAL STORAGE
@@ -31,7 +38,7 @@ const SECRET_KEY = 'my secret key';
 const storage = typeof window !== 'undefined' ? window.localStorage : null;
 
 const secureStorage = storage
-  ? new SecureStorage(localStorage, {
+  ? new SecureStorage(storage, {
       hash: function (key: string) {
         return CryptoJS.SHA256(key).toString();
       },

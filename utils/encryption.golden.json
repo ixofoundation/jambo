@@ -1,0 +1,470 @@
+{
+ "generatedBy": "utils/encryption.ts at da1a8c5 (node:crypto AES-256-CBC), 16 Dec 2026",
+ "roundtrip": [
+  {
+   "text": "abandon ability able about above absent absorb abstract absurd abuse access accident",
+   "pin": "000000",
+   "iv": "000102030405060708090a0b0c0d0e0f",
+   "ciphertext": "000102030405060708090a0b0c0d0e0f:84b6e2c7c0227e095dd99485651c094ebe76d283b085911170def5288fe103a35ef072bd557825b25df7a004c476a69c928a1c6da5910d5d2201e8a553f8b126b889b09ac9c33ec779eb6672f2f86a2be34db1faf7ee24f2fe34bc3baf770856"
+  },
+  {
+   "text": "abandon ability able about above absent absorb abstract absurd abuse access accident",
+   "pin": "123456",
+   "iv": "ffeeddccbbaa99887766554433221100",
+   "ciphertext": "ffeeddccbbaa99887766554433221100:99f0676cc4e46cf20460b04c4b96a04868e424f8754d676548b9c07d24bce69a143456032737f30002029b4e6b57f6bf78aedced3f0a71bd27cee097347b738e3a95d59b6b7475f9da9ca49ac6482d77ba41903b634bc4a4781975f7e7e4ac48"
+  },
+  {
+   "text": "abandon ability able about above absent absorb abstract absurd abuse access accident",
+   "pin": "",
+   "iv": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c",
+   "ciphertext": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c:7e79a683492b4496bd22d37d94fc8ef41fba4392f05545e14ea6012af41edd36f5e3fd743890d89bcf4755cff99b4216f2e9937efaf43f1a22027e86e8ccfff6084c9fe9d2fa6905aa4fdc74b744e93050e0ea3bee18d03954b92984bc1a1b18"
+  },
+  {
+   "text": "abandon ability able about above absent absorb abstract absurd abuse access accident",
+   "pin": "00000000000000000000000000000000",
+   "iv": "000102030405060708090a0b0c0d0e0f",
+   "ciphertext": "000102030405060708090a0b0c0d0e0f:0988e8d0d27a55b64b531d36ccc00437dc67d807b4caa97d7aff23511da06d806ed27dcea235bf60826891bf3e234488bcb90a2029d2024cf9042edbc8b62725829c7a32cfb140f179cfda8bdfcb27771c0fd0c65aa10708e4320aa35256cd47"
+  },
+  {
+   "text": "abandon ability able about above absent absorb abstract absurd abuse access accident",
+   "pin": "pin with spaces ",
+   "iv": "ffeeddccbbaa99887766554433221100",
+   "ciphertext": "ffeeddccbbaa99887766554433221100:c5c4fe5589fb06dfd2e87cc9c265e69d08df921ca30c045b10fcf3646e4e631996ba432b54bed15e3388e796bd77fe9088aa3fdbfd152a158b85aec349422d0c070e00b0eea4f41ce6d8e0747dc6dfaeef4f0e2a622e001d39e7533d8ab4137f"
+  },
+  {
+   "text": "abandon ability able about above absent absorb abstract absurd abuse access accident",
+   "pin": "31charsxxxxxxxxxxxxxxxxxxxxxxxx",
+   "iv": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c",
+   "ciphertext": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c:32272a759a8d8203fe012cecefe2d271be1eb261636a0788095927b9d2485307d3efa65741a0fd1304e4148282c8fb3affdaa23d9eb6edc06c5450b1a0cd6ad270c91a2b91284a366e03cc0bf4227c71ef6b89f3623bf2802a93279a55024291"
+  },
+  {
+   "text": "legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title",
+   "pin": "000000",
+   "iv": "000102030405060708090a0b0c0d0e0f",
+   "ciphertext": "000102030405060708090a0b0c0d0e0f:41f440279872ffc816f522457715bcd51d0f605ab55eae4422fff4a4f70796ebf51083a1346e3d5d3bb482c55f738733e7c371f382b9a11ebcaac11596644f3cee918a8f034d624f7f637ced186bb485c0ce3c71d390aa357e2c5e3a7e6755a84e42879497466e930a660e1883b5835ab40fed3de575cca87e0a0807e66f3561eb81554a28f0a673cb7f20a6f28ebc0d4527b649acfee6e809565d214a52adff"
+  },
+  {
+   "text": "legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title",
+   "pin": "123456",
+   "iv": "ffeeddccbbaa99887766554433221100",
+   "ciphertext": "ffeeddccbbaa99887766554433221100:246f489526c501f5c958e82c8ee5415f2794d601e347793b142d0060839b36bbd5e5105dc32192b3e3b434b0f95ee490a6f37a2b4fd8b39c0feccd180a7783c8dae03246ff97ad709ff1151c68e14564ed9b72db06b5d490d80c67bb7d5590c669626ee9f73c6dec21f541236d76ff0adfe8dff24121c5f4bf176baae6aaf5ff1546f27a1993c351a4a7b83368dab503dac2072217342d6c3aefa234e00ac4da"
+  },
+  {
+   "text": "legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title",
+   "pin": "",
+   "iv": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c",
+   "ciphertext": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c:4e0670fb6723d11b0e1184e0aa70e7b41b6126563a7bb9b3521fcc7248f5f27429aee89c608658b593ab787e5cdd62e01fcac29fe6245b7849c767c15957b1d3e0394c675699d22c911f5552ec3da6467b5fbd600f5fa920d58a518ca1704eefcfed6fddefb385eac611bba2ab9b6140a2a0bb9e3a03df74541dc80b8946c9b5be47b1835a134630347e5e54c6a879aa5b0dbaf6a11206a6cf3af56399fc74c9"
+  },
+  {
+   "text": "legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title",
+   "pin": "00000000000000000000000000000000",
+   "iv": "000102030405060708090a0b0c0d0e0f",
+   "ciphertext": "000102030405060708090a0b0c0d0e0f:39800bc2143cec2ddbc0756a07a1a8aaad56d73b21c65daac114b190a293e709491f0fbe6f607c308f0b6ae1a32b879f47e25877dd27e69377072a32846dcd8036569311792a93b5c817c1080cacdfc7b98bab0124e49317258a69eb90cd8e70bfbe9c84ff18183e54df4d8993f4c217e076bcad7cb36467f126e2a3676daebc370f1fb6855a4c3c69bdd4cefa21b9324da254a7ab52b378b2bc2ba0f27a742a"
+  },
+  {
+   "text": "legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title",
+   "pin": "pin with spaces ",
+   "iv": "ffeeddccbbaa99887766554433221100",
+   "ciphertext": "ffeeddccbbaa99887766554433221100:ee749f82749730e9984926b4490ddbfcdac47b8f921250976c52717df746fac9840b580748ef0688cf3701f8e7908d966fbdd0bd97943e558653e44b2d167cb006a10d049930f64e92790650a1a1c20ddb803e365a7abc3f30c09a16b7e60d4cd0ce2237ce57ca7a9f3cae7b839193ced03beefe9dfa019a451f0dae7f257705130cbffc0d4359ae76a8c9b6dc39f86511ef58342754cd41c402c1245085a6ca"
+  },
+  {
+   "text": "legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title",
+   "pin": "31charsxxxxxxxxxxxxxxxxxxxxxxxx",
+   "iv": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c",
+   "ciphertext": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c:4c468eeaa1498377f661cb28d4be902e5833b81c62fe2f1cfc40f663b349eb5af280cfc93cbe566fcb61a58ca0fea637b7074c52730f0fa24dc3260d4bc66e051b7a6d6978a70de9d4bea9d67859e8c650262681039d99842c111c1774d295169b94a4b39271ae245e828a1c5ede171688b24c531a9cfacfb64c37b70c84e42eb1b774da792ba48666e02424ab3005ddfb33a4efd897341d765e60d720ae45d0"
+  },
+  {
+   "text": "",
+   "pin": "000000",
+   "iv": "000102030405060708090a0b0c0d0e0f",
+   "ciphertext": "000102030405060708090a0b0c0d0e0f:ac0867084d8c11550690fbd8625946c4"
+  },
+  {
+   "text": "",
+   "pin": "123456",
+   "iv": "ffeeddccbbaa99887766554433221100",
+   "ciphertext": "ffeeddccbbaa99887766554433221100:2308db2ee6452ca2a7c502f0f33f8c27"
+  },
+  {
+   "text": "",
+   "pin": "",
+   "iv": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c",
+   "ciphertext": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c:f27bc992ef6dcf78fc8a49d30254a738"
+  },
+  {
+   "text": "",
+   "pin": "00000000000000000000000000000000",
+   "iv": "000102030405060708090a0b0c0d0e0f",
+   "ciphertext": "000102030405060708090a0b0c0d0e0f:ac1aa1927865ab6f7f8d55b4b34d86e1"
+  },
+  {
+   "text": "",
+   "pin": "pin with spaces ",
+   "iv": "ffeeddccbbaa99887766554433221100",
+   "ciphertext": "ffeeddccbbaa99887766554433221100:64cbf0b95e7e4413a044231b4f147ae6"
+  },
+  {
+   "text": "",
+   "pin": "31charsxxxxxxxxxxxxxxxxxxxxxxxx",
+   "iv": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c",
+   "ciphertext": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c:6d2ecbc1d258ed1713e2726996acbb3e"
+  },
+  {
+   "text": "a",
+   "pin": "000000",
+   "iv": "000102030405060708090a0b0c0d0e0f",
+   "ciphertext": "000102030405060708090a0b0c0d0e0f:2a74e58db3e52303a55a20f926d5ac11"
+  },
+  {
+   "text": "a",
+   "pin": "123456",
+   "iv": "ffeeddccbbaa99887766554433221100",
+   "ciphertext": "ffeeddccbbaa99887766554433221100:fd2d87af90bef3bb4147fbf1fbef7370"
+  },
+  {
+   "text": "a",
+   "pin": "",
+   "iv": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c",
+   "ciphertext": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c:6251d630597ac4da3b5cc66d25f847ed"
+  },
+  {
+   "text": "a",
+   "pin": "00000000000000000000000000000000",
+   "iv": "000102030405060708090a0b0c0d0e0f",
+   "ciphertext": "000102030405060708090a0b0c0d0e0f:8ddcb27b51f528e0665bb551aa3a0bfa"
+  },
+  {
+   "text": "a",
+   "pin": "pin with spaces ",
+   "iv": "ffeeddccbbaa99887766554433221100",
+   "ciphertext": "ffeeddccbbaa99887766554433221100:497d541c4b48671898b9128e640870ff"
+  },
+  {
+   "text": "a",
+   "pin": "31charsxxxxxxxxxxxxxxxxxxxxxxxx",
+   "iv": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c",
+   "ciphertext": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c:eea9a13711f57bcaf99261bd30a7c751"
+  },
+  {
+   "text": "abcdefghijklmnop",
+   "pin": "000000",
+   "iv": "000102030405060708090a0b0c0d0e0f",
+   "ciphertext": "000102030405060708090a0b0c0d0e0f:4bfa0aa36edb7b28588495d6cd61d4ba6e938899ba15a6fac4a0b67887700919"
+  },
+  {
+   "text": "abcdefghijklmnop",
+   "pin": "123456",
+   "iv": "ffeeddccbbaa99887766554433221100",
+   "ciphertext": "ffeeddccbbaa99887766554433221100:4c66f1abb0d1af42df60f9fbc14fa40fcbac50381b6a2bbdfd7df8fb686c5a45"
+  },
+  {
+   "text": "abcdefghijklmnop",
+   "pin": "",
+   "iv": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c",
+   "ciphertext": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c:1804e93f63679df02d40798f650730638079bb81859d84761213b93d2b1a18bc"
+  },
+  {
+   "text": "abcdefghijklmnop",
+   "pin": "00000000000000000000000000000000",
+   "iv": "000102030405060708090a0b0c0d0e0f",
+   "ciphertext": "000102030405060708090a0b0c0d0e0f:e0712c5fcbf2e629c8a03f95f1a77c25a72bc705f289c7f01195a2bc5c152c9f"
+  },
+  {
+   "text": "abcdefghijklmnop",
+   "pin": "pin with spaces ",
+   "iv": "ffeeddccbbaa99887766554433221100",
+   "ciphertext": "ffeeddccbbaa99887766554433221100:a270537086a3c1e3c60be5a62703b293a2b17f6bf279b64895926456e59ec296"
+  },
+  {
+   "text": "abcdefghijklmnop",
+   "pin": "31charsxxxxxxxxxxxxxxxxxxxxxxxx",
+   "iv": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c",
+   "ciphertext": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c:9a280ebcbc8362e62c43375dcc3504e7e41a7ceb8399605c18fd2c95ca02df0e"
+  },
+  {
+   "text": "Zoë Ñandú Łódź Ærøskøbing 漢字 😀",
+   "pin": "000000",
+   "iv": "000102030405060708090a0b0c0d0e0f",
+   "ciphertext": "000102030405060708090a0b0c0d0e0f:514c0fb1b4b57e6e51e451135836e453dc7e3bedd89d808b17b9e541a15a3dbb0fd05cd071183a852b27d7cc3931c444"
+  },
+  {
+   "text": "Zoë Ñandú Łódź Ærøskøbing 漢字 😀",
+   "pin": "123456",
+   "iv": "ffeeddccbbaa99887766554433221100",
+   "ciphertext": "ffeeddccbbaa99887766554433221100:d8004aa10dc1f8a421363a65dc75f95029135f9d628f28ee98bfcb8ddc036a42c0ca30ee54320a00fdbfc5930952826b"
+  },
+  {
+   "text": "Zoë Ñandú Łódź Ærøskøbing 漢字 😀",
+   "pin": "",
+   "iv": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c",
+   "ciphertext": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c:6b1dcbe51f7f5e15061c830672a044e1f07b74482a817407883b35fa176a077118064ac57c9840a45daa64bbd92db6ce"
+  },
+  {
+   "text": "Zoë Ñandú Łódź Ærøskøbing 漢字 😀",
+   "pin": "00000000000000000000000000000000",
+   "iv": "000102030405060708090a0b0c0d0e0f",
+   "ciphertext": "000102030405060708090a0b0c0d0e0f:2089b9c9f49b69b129112dbc01e842bb27404738fa6342a59d241f188f8b1b39772bfa43435f7d98ed3f3ee6c4f9214a"
+  },
+  {
+   "text": "Zoë Ñandú Łódź Ærøskøbing 漢字 😀",
+   "pin": "pin with spaces ",
+   "iv": "ffeeddccbbaa99887766554433221100",
+   "ciphertext": "ffeeddccbbaa99887766554433221100:2292323d11f51cb74c74e9700f611f4103038c7794957896ee4ca853494512c7e999a0fc980c7378f7ed97bfdbc50445"
+  },
+  {
+   "text": "Zoë Ñandú Łódź Ærøskøbing 漢字 😀",
+   "pin": "31charsxxxxxxxxxxxxxxxxxxxxxxxx",
+   "iv": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c",
+   "ciphertext": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c:3957bf975c73b03755d2700855c1a67a390eeafd0b7ae8cfb2af88d62df03fe64445d8fabed98db626a88711d5e708a8"
+  },
+  {
+   "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "pin": "000000",
+   "iv": "000102030405060708090a0b0c0d0e0f",
+   "ciphertext": "000102030405060708090a0b0c0d0e0f:a3b26870c7a386c72cf429b9ea6515893d3663c0f4c88dcaec8eae497dcba2450b8f22255fe1954e777e8c9697b2206e0b4726aba0ca56f30fc3315c6f2d082bbfdb40812a351ffa9b3e48f34fb6810cb3889ef0eb99ffa7aca1c254aa9a024a3c1ee4d19fa2248a423cde39c3e1878bfaaef34d1cfee8eef26dc2f5c30ce43fdb9099efee9848f699cedb0227c463f443e3f8778b5748f73eaf025b70f568d45a0da32904e6314b570c905de7e11b2d7796090fc924479a7b050259addd0d01d0b9c1879d5ae65251ffadf756a6afc7904326d922d3b267e57a3cdc04ba0ea77ccc9494a4015727d9a4320be227463b6f299561f8c237ac9cc85c7e7e03521a26ad734a59acb18c83cd1dc094077f033789a29cdfc19044d823dbbc5f9807c03a10ea6aa28d43030277f14be4e6fe0ec28e54b1922ada5a0fe437fe814337d57152e728baf83a51cb83e697004938681a71677f8a6ec4872a362b23d56ccec8b3db2b20c09d2e1939524cd368c9b1b02df81cee32bf2fc7f5f8f0a04d93fdd1fea0af202e4bede6fedf1cdb4507f857ae2dddbf76d8e6f138ba83ebdbc70f2883e100b80717e04540e6f8406f3d438683b6ab899647cb1a750d33a60aea670e8a90f573dc84650e4d9363728006ea1d2f90ebb5a1e33d3f75cb76345bb978d0a8d3ac2e5beba323ac113e4dea2ec786e5202e7037cf3257f4d310513ee31b9b97362a0f2dae88ce01c727d012a032e262c1e68182bc7876444845ac053d9ea7f103dff7eb2302c9f8b97873c9ebfa276b7a75ceb127113706148f1e51a8c737fa63944cf822a020b77aa5ed1098e2e46a75d9dd509ecea61915d04899457c73a79e25c4b0112590dbc28e4d72f0dea2143e245862d06d2e679ccc79adfdc0bb36106405a79db7ff56226f01e3a69616e91ea6b0a1e5855e42382231bdbb01e6c4efcc5effcf6a2ac7aa580a7e7274bbde003249a32f365eb6ca8138c5808fcb829ff13894e9891820265b93669d99281d668b7201ef5508e7001f467c45095bc6fe92def8f971bf23f50f5ccc69f8e432b6753ce7f4c509a4acc869f844f217b9ec5174ed40c5b4884b1d3df8d1a25fb7a599b93bae31124ee901fa0909ec6d8dabfc7e7dc6eaf23092bf0c769565c8488af226a9d5ae9c30c63fcef6b68d9c587a4bc5218dde38c84abe0c88e11951d790a12e6a83343989e5c8411e37be4c766709df2147fbbe26013b1bde202e2dea0519f0b44848a70ca6489279bab4f2cafcd94517624550050b53ac085313c7a24391d495306b2804824684b2663dab539e9b6b2abd5086f86102c4a2b2ee40d7fce2125f55a01af400287a3cda0d038a3655bc3b7707330463a7c056091807a68bbf670dc16a61be8d1f970642bfd80a695d707947d9ebd3a973659b9f35da"
+  },
+  {
+   "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "pin": "123456",
+   "iv": "ffeeddccbbaa99887766554433221100",
+   "ciphertext": "ffeeddccbbaa99887766554433221100:d61e809435bcd7855aa68e81893cfebbe2bba80a6ef1ab5ef8f1308ea807c34d725294f5cda6603d891cb77dedc3e09c3e6c8d46fa901af1ab0940fe6ac2ca02095b29c2e6ab858570ae219f724060d094a1416269605a7c9f32ae35425bc96ba5231957d72c2a32f0c99306f18909763b1e4892b2f729ee21014b45196db1db541313c570f062a22c7ac20c3ea05ecd5b06cd1051cece59f61fb495d542f87d0d6cf4781d97dd307d9722ff0a644cf0fb5c2c4714fb1cb731d85f9bce394e08f6a831b9d5c410ef3a6872823acede087a0c3d18bd27dafac6bd6c94c47d4a3a50bc16406db081321af17399ffda6613ae502800330111a152b0e65598378cdb32f5ac9f8170ed2bd489b2e632f8a4f9ea96f10f41eec805c3e7bdecc66da33728d9dc5a414fe4ef52c1a6b6944c3b7b6bed1197d90da2c1d29b9bdeaf1208fdfe85a89b98761cc6fa032ca2f6a2d3ffedcda0612b0ff97df13767dbcc3b5830b73fef7c8245fb6163b84a15bc1e8f5ab0c1b35ee43ca7dee52ad9c8cffa175ebe6f801ea9fa30802bf494fb8123372bbef647b7107c8b37ba3802b0cc4a60a0320d85c46d6ce1b5d7d6e46dea158f625c7a599ede6499450e00390aba269c32da2d95daca9ec16541ad769779bed2892e4b6b62db2d308b7da4fac4a1eb459156d09b95190b1d5f3befcaca6cbc72e9df503c9f0ee89241079a9e7b51df610b0bedb04b449251705081249878f54de1e3c9f19beefa9dc17a0c81dd2d39f2ecef175a61e745057614659a8ec136255305df6d3e80acfdbc41fb025ec420cb412c994d2374404a74f3ce47cda02f33203c86718223c4687afe9d2dee4219371d1088f7a41f1955785e58b995118f6273ef89f2eb96fd42f1eace4ecd23ed03d45ce6edbf742fe99016a9bc27085af8d1c7446baf1912c55d0786a86826b4886250fadcc9ab7b6e905f7cbaa38878e52a65aabcb707dd32a7fc193a362f71cbd6a373a51b227e265f48dbf9094cfa85324b304c059741097c90de63808641f9718285c72320e6031a3702797c8f6069c16cba4e9356326113b6deaa4ede2a728cc173280d9f05242bd4f0286ce09d66792140c952b81f8ede376b6767a273cc4c3114fe26e20ac976187800936f453df2f2ec334d4f6c19d72d2cde7d9aaa34770189b4d90a351f1e307d5db1a2091882dde374173006ec80f4ae28fa37df3d46d0fdb5a90912f5150ee099378a76a43c0ab528fe0d90c6746145379ed9ca369b03301923b1a7ac8003a220ea1a484ffc95ef52a1cc34af326c6fe6dd7f14e98c16dcae88a5b098e88ab09b7ec8c97ddc9764f9f0363326b7f911f503e7000b4e1dcd30780fce3447423605be00a4067ac1baea053081a24e6f0ff98b3d35f06da401f45f552e5dca3cee9e5d7744bc5c"
+  },
+  {
+   "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "pin": "",
+   "iv": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c",
+   "ciphertext": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c:9b4cdbd769eb1336591b244812e7e3188af5b0fd1d8740327f66f15bedd9d31ff3357d7ef2e947a0cecf4114dff8e0b970dc9bb71b12e1806691466289b3ed13f53b6f5abdc65b5e12db1affc5f6802705fed733dece38a101d0f937547dfadb3b74507580154dc446b0db2214fdd362ead3c02c2b6a2595ed1dce8151cd6cb2e0dbacbe60fdac45376da58924f2d0b7e482c5f85f54de2451b5ac0f32dc827c966dbe5e87e5c5603205d78e6570f04eb9aa1d50a0db912ebe8ed94bbc3642448b0ce1eb0933f47556741f908db00b950ff611f7dc6850223a694f57975ff2936f703bd9866f7174b64d4049c4e37c1a3b916be7745adbef45a317af4ec7e1c2432e539c6a25983eb164e19d912ce8fb30b39aa24e514736f4ad5cabdf7323f7df7062cc73f1361e44179bef5641e25671daeb779e6736c29d7015d0098c44cbe6885ddb2a0eed2abd0779aed5870b7b7b226fc98dbbe09380230b38a2a5e60e540e8c92f52e2b42bd58ca2af3e03c97010176d95599dbb9396125f24c2aaf27478b90a27efa4cce0e55fc5abf3a80909c0363bdbcc1636d4c8482218ee13119c9a8c942458f6d4aa52df7545a3dfabb65bcdb603dad7fd87274e00255cd6c0c39d78c7d001fa53a9657f6e0ba65e65ffc669e7d5118b7372bbd529766367ea5e3be6100ad379e809bf5957512950d5e61cfdea7b261b5effae590b4de10d1eb1173f1b4a86ff92c2d48acba09d2e7101f37744d2d82f51fdfb30203a708e4a72d4c39e68a31593afd123155cf8a5f6dea9ddb7a8b8eecb74566d0abc2d786c2c37c2f8febd2e0b059e99a1537d4b4a8486fa76c0c45ea94954949a89e21d3dab5984b0ede5cecb959faa5eeba704f0377180b2c77cafe6c070357453818435fc1e4e68e69067e64f98d8cd801ab21e240f8c9d61c50d83ea114f62965f4f8c02f029f56eebf1381caa285e58c57e3c9eec6a8d217ffefd21ca5707aae2b74474e3fbebfead84a366128c7bea0db46fbaf2bacd59e4c394ffe54a55a6845337ac66ae10b2d63ab6dae9846ec27abe9edb90f3d1ee4683ba1cc5fb266c559ca756f7e22caaa00acdffa71989cf092e55ff1145f4dd7828d49c1e21180feb32cd41955f6d51af88192c074ca84343290bf6b5dc6664f336b6518e2060a26e0433cc1d07c2de2d26907b4b96657e9bea7725af208e4bdf9e7ce69c7c6dc94535f6ac7ef204c21e90e4b96c9a3218efd6747f1ed6f78880fb8b7723538e7146f478fb85e3648723927986c1c92f5beed67641bedff4c413ff8b9328293658aee11f45f3bb728802d0931675c325c270f5d4a40956d364d0233bf787fe5c78b77fab8c8616f689b11dcece5b2a76bf6315f401b6784168ab5a96bb8df1741d785cd3da1881a1ef25489bf2ad834784cad9396"
+  },
+  {
+   "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "pin": "00000000000000000000000000000000",
+   "iv": "000102030405060708090a0b0c0d0e0f",
+   "ciphertext": "000102030405060708090a0b0c0d0e0f:d76088d1e227cce0081079e4c0f67f1f7ce609008010167b72424e66e700693bd10116ebff55ab720032bb6682f6d9dfd2578ea64c0e1f8ce2853083b86483efca381e74b9561f16e093955e2cfeeaa376fadda394ddd1ff48415e9ba55cef3923f8c80685eb58c44160319fb7d50622e77af32a8291fdb70b016c5d9deee869a9c1f6e85ba532b1d5627131d853aacf6606220b9cac4c14e43fdd77ea1bca6ca67f3f888a908f3f7f93d71104fe192e82747bf03620430d96d2c8021e274e61cd997769cb8ff0d8182ef2fc78091098f5521f7f6c72552e334c51c1321e9577ac9547915b086ba0e7c5e36d4826e7c0962733cb03da18e2d84ad64f34da155c4957b336da80647cce981f222b41c9cf597f5f31ddbf692c364a72fc81b916baec8e570e0e9b660154561b00b1ba94ae4ddb277aa8f1813c756212fca27a270db746c6967f6a8cc37f3dc1870326a5144b4a1e9864c8adb5a74785f423a4c6d505fa0142be25d58760ba16b11c47ced1273d214551a63951a9a9b107a1b08a64d11f2ad127d24455231d3d07ea096eead25b11af1dcb5439c4db89a34f79ebef3bb5a03726e3ee5c7a3d8762a769bf31eb552b3eb68023e2653e245a10d5707fed5cad60b95552c9c6d19e4bcf40bb861abbe0ba0fc726640f92b3ea981150019910ec77d9381c23ac8ab8ac8e4e71bf65900fea25b1004742cd90f963d1b9d1a0c08b84d73233cd30fab15c8294a356058d20f5869717c29ceefd73c6a431f3c65ba81ade062fd76ba4e01c324f09846ced3968c5c1f3f898116ca3900b3e3f216fcfc037bdef0824a3c41daa728f143301b65c2b0a5f040e8afc8210ea0efaa568acb29955e09b694e5fa626905d7b5c22185eb73bd5f068318bd51ededfa155376c012477741e44b7c5f9ce504f2626df061ec52c81f3343e452e5fb3d608f5e1bee3b0bae120a2c1966c109d37d98fb56ab192be26617f4623812ad1280873fc9362fe72775a85fbea0fdd17b38b0337106558b1fd1a3d675e2bc6475e4a1fb3c8f27b80e0bba41ec987a790b671ae4f5b4eff87e568e0b82b83ab331e61fe5ff17ad0556c6df947a603e62bac598eccca4972b545456e55aa47383044a5ede74dbb43c78f25e0cd5cf47362ecbed9f5fe97d39483dc3f94040fd9ff2d5d598274548a2e4bafa0e1aecfa5c74ae69a6dc996477ad7bf4e31568fcfd3fd1df3c03fbb29b4df322bbb11c1355ff4bbd87f84d75ec292e4d20873666813ae47bdfdec89e2d89662ba49daafe2ebc448c4fc48c4048b3a53162ab93a39a66fb5649a12571b0dc03d8d9aa1c825a90ba6180b1aded73c0e2257e85be0e0df5f490368fe7300dc123edfd0c1e6efce204ac1956d80f7ebfeed9c77bda47e48e1ccb7f710d0f156b5bc06ffd9aed070e889"
+  },
+  {
+   "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "pin": "pin with spaces ",
+   "iv": "ffeeddccbbaa99887766554433221100",
+   "ciphertext": "ffeeddccbbaa99887766554433221100:afe3f354db1d48773476fc14ec3688e827e4db233916e3c6c5b5ed890dce56464b8e6b08b8057d270976ec53b60a4141ce4322db8969069024385d065dd2f9aaba25d1d22dfe11541abc506f51383952e2c117120860378fb5541fc0cf237a5e820659fb1b0c66f3888da3b2e86e290e5f774f275786dc30ee570b98649017b145970f0139a3a8826d26cacaea419581e09a53a9a4afaa4269a6758480d2a645c717ae2cf616b8e9269a905bd283f467e73b6acf6cf66af17063a66267765df83e011fc2cdf80d5a3929bb9d9b7eeccbe6469cb39d45119e9ebc9c1e26ae4f26222e2beb3551c32cc4a10f779e9525254c8dc352cf4bb356fbb01904c4961e3ebb8ffac4d0cc6680e9feb04752d0a151edf726def72d91356cc00b0bb6593a4b2db4c1c116be7b8fb03510461e2e395ac0cba7f803f2400de5a97d5a92edd74ed2a42f2f750bd7878d92c39755835b7c26221ab72a244d32a600aec8b33ce253951068c8be578db2112bf8add953e6fe2fda01c8c02c9d62faf65aa41ab643904a30f3100d71f45c4c8a8f6c992f7159b6be6b2ac7caac308740f81a7eadbbaef976d6f2079bca3a4991e26b2e4f61955ae6b45b1f95adcb4c0492d2eca35abd60e5f33e24ec22394273e6a68c786fcacb05c516d3fb95b5c10f9ed04724ad946fe728578c69277e7b1e85a390a87dc2bee107d2a478db40ed0348c7bb1d6c855014a54e2fb077dc53f7f5b70b0d709b6aeac205f2b02659bba9cc24580429bcfbe5ed2c8749a960508a03c0d88b59ad9ab522a2937e3b20deface0d0561bbfa3453fb045f8f925c65f294af5a447971422c383b4013fddb230c6ff60f7e2a6345802fb7ce3800995d4b291477a81f87966047813822152b9dca589b15d961699dc94fbe763b7acdbfc7602ce2e6703c06f2f824846497f019b01bba5302a33530bb3794aaa829920d0250fc5b2579da47ffa43713d0d9a1283043d2db2c2a2ebdb9fb41f79deab731c92070a1dc50838295bcd96ee510c75efe70f637b99d3c8f702d246bcbf9bab3378cfb978dcb9f51ec9cd4af82b6a051fecb3bb446b5e0778afb112f24ae8e55f6dd09e08eef50438bf1605253ed93666863783d62e36e168643f797198e82e829553eab87459d2a275d5413248dd1d0f81b2ec5511424f745fd710ec273617f88a3fb68b9105f82a88174342d2b0a55f338deb39aed1f73de6eb7197fd62697f614470a7b83974ee0f3b21aee039e5561e61c33ce493313ed2c279340da1ea57aa31634edefb68e5191dda7f21029da07188da98a5152c2ecda89c3d349066880dfaa8a48e844fb9634633774ef3fe770567e98d8e10698ebe69773139845908927211ef5cb7e951d34128fccd30164ed795501de7bd14aebaca9dc3be2eb76ebd1ed77ba52f9"
+  },
+  {
+   "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "pin": "31charsxxxxxxxxxxxxxxxxxxxxxxxx",
+   "iv": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c",
+   "ciphertext": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c:112aba16b85b3107c1b0d9f5a39a10e16e6ca110376bfe04cd92f5d86c1d9ce83f0fe57808dfba6839889d9226befd7d3c18a3a9ec005857d3abf61029b7cd6acdc470b0e8b0083c40f4c77a0ae865c41da18f875d90ac0d4845d4b4599abe95a555ea85b8d6f3782c7bb90527b3d7d33a40bec7a6b9c025a4aeb00d0c31134acbd55984e9ceefb29d367ae286b29d1153dc2b51d7304ec7d0e579a8ba0a2ed5eccbdf7f325c434d5972e35a59fb2af1074d7e085459dab0e3e9800df97ae8f88af474ee2ee23d4ce32a91cf6f9842658924c844ac98376fd1d6180f2f3601e5bd1c6461af8d36cc607e63a67c8bfe6505f0bbdf4506d7dd5d12f6aa9486d9b511c60743e061bf8e7fbd091f50aca25c0d1142f9bc3ac61f52cf7362527ea6c58a514b86120a61e92bb79ef42efbb0be3cb4679db10d99cbe3686a009ead8b1555edecc6d12a53a7d1df47c94e50e312a3953920301d9ea198698d6b3640ff1a0eedf923ba475dea2cbcdb464b1d1996c000a103db52249328b2a051a0efb1b55307d89209ad0b21290afa94cf35273671cc88ed071a38fc71cc382f70ba5af39071ad8b9681e4f4a13a3de89ff03862181c6bb2166e5c6ff19f3b3750b3f524d9b45f64e900d8748c0e789b879b4287721883a23c57182c09639f39100a16ff6f7c67b9d25a917f1509138a7a011c73ccc21c1ade688fc1c94409bfcb3611a75b75f53a3d5b58a84c4dba26253d923d1473032ffc7c645947bd699c8b1299037211071e813d3cc77d4eeace8ffbe2d72712c46643df4c55a43793b3b650ae515b366cc16d42fc1a6fa25284212d3b40ece3c3143e4f364834c17034598acd6f52e4270c94dc2cc228664d2e4f9a01681461e4e994e166d43e75e6a140b5fee301a21affd1daed6fda28507e92ad3152b7fcf0c36122e7583a325db3c048bfaa38ba0eeca1eb4fcc38d27dc622d76bdd2c976ceb1c31b5b675cbe3f1835ce71d2af444e6e72794c3acfd74de3c45666c2ee6bf1a3cd8701eb96b3627e5b796a542b7fd0ba224d3161b24f52d7107f628e64db189d2384ff59830a217a880ea6246fb7f5ea2db620ffb7f30ea72d111abd771d5492b4700a643dbc16ddfa9773dee98b624c823083a69fee1019205fea9d7c10c365ce2c632ff63467eb99875679ee16a3534b4df2ced03b34673ef6ed5b4cdab89bc517be95fb58b867e8748d51be60abcf808f7e7b164239d41638fc9d89d0aa901963b7a6dc6303b4ba3ba21df642c61b33f9c95a5759efbdaed8bf9d22ab547d401a8cfb263d3e9d90e74433da490fd853fa29f48f38590b4826a0e5ebe1f5ef688c0e3d442dd4f8215a0b6ebefe6e051be300970cf4b003c042b815982f55e7301c5574891d10ba6d7dcf2e3b8a80873e95067b02b7b5c2ce84784"
+  },
+  {
+   "text": "lone \ud800 surrogate",
+   "pin": "000000",
+   "iv": "000102030405060708090a0b0c0d0e0f",
+   "ciphertext": "000102030405060708090a0b0c0d0e0f:da2f2a816c454724f1e0287c5d8a23c23c1c9aa04ceb87aff91b18d4e0c9587d"
+  },
+  {
+   "text": "lone \ud800 surrogate",
+   "pin": "123456",
+   "iv": "ffeeddccbbaa99887766554433221100",
+   "ciphertext": "ffeeddccbbaa99887766554433221100:3dc9f9bd41b210247dc3a632beb1c3cd2e906c06d4a7d2426d32cfbbba710987"
+  },
+  {
+   "text": "lone \ud800 surrogate",
+   "pin": "",
+   "iv": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c",
+   "ciphertext": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c:6d7ccb75c7cdec52f9c32eb72757d72f7a6b27f44dc07595e4c027d898c17126"
+  },
+  {
+   "text": "lone \ud800 surrogate",
+   "pin": "00000000000000000000000000000000",
+   "iv": "000102030405060708090a0b0c0d0e0f",
+   "ciphertext": "000102030405060708090a0b0c0d0e0f:ea1e5cd174030885f47d20dd791054e669f6bf69460888b841d065156b38de30"
+  },
+  {
+   "text": "lone \ud800 surrogate",
+   "pin": "pin with spaces ",
+   "iv": "ffeeddccbbaa99887766554433221100",
+   "ciphertext": "ffeeddccbbaa99887766554433221100:7dacaf5de17db2de4f2eebeb09e0e9af373250beedcbcbc52d428e979e6332c8"
+  },
+  {
+   "text": "lone \ud800 surrogate",
+   "pin": "31charsxxxxxxxxxxxxxxxxxxxxxxxx",
+   "iv": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c",
+   "ciphertext": "5f1d3c9a7e2b4d6f8a0c1e3b5d7f9a2c:92b8e47a1e7af8ca92cd565f2666f93a274636093d369d3ab80af65345e2eb03"
+  }
+ ],
+ "stored": [
+  {
+   "text": "abandon ability able about above absent absorb abstract absurd abuse access accident",
+   "pin": "000000",
+   "ciphertext": "9e632654816510205a4cdbb330ddddaa:d48816885d6f887f28005a0022eb973b03232d78a643a491a84cc723f7f0c3980a1a2387d4a8f8315aa1feb7814c2a184cab402957eb8dbbf13a3e7d79a5ff72c2396dbdc44fc916c900a9b29cd8d342f17d94639335e3ae9eaab98858e29b64"
+  },
+  {
+   "text": "legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth useful legal winner thank year wave sausage worth title",
+   "pin": "000000",
+   "ciphertext": "b519f07f443d550ea7f89c7e6426f9a5:256747a349a5ecb496a3d2000c6e850836b3fd49212b767bed23cdf552fc677d1aef4212e16d9efb2a2489adcae7f24495da3183cfbb9f301661eb2e06ac010ea8ac86599955ac8b04bca1ba2504de06256d81ed2ae3e1573e596c895dde30aa72798137462d0dbddd7d0214ecd7e1fcf4670f9c5db5258aab638ff23efe854cf00a7b9edd1a51b5b1fdcfcc1c46f50824947ca87f7c76115efcf1c12499c87b"
+  }
+ ],
+ "wrong": [
+  {
+   "ciphertext": "000102030405060708090a0b0c0d0e0f:84b6e2c7c0227e095dd99485651c094ebe76d283b085911170def5288fe103a35ef072bd557825b25df7a004c476a69c928a1c6da5910d5d2201e8a553f8b126b889b09ac9c33ec779eb6672f2f86a2be34db1faf7ee24f2fe34bc3baf770856",
+   "pin": "111111",
+   "old": {
+    "ok": false,
+    "error": "Error: error:1C800064:Provider routines::bad decrypt"
+   }
+  },
+  {
+   "ciphertext": "000102030405060708090a0b0c0d0e0f:84b6e2c7c0227e095dd99485651c094ebe76d283b085911170def5288fe103a35ef072bd557825b25df7a004c476a69c928a1c6da5910d5d2201e8a553f8b126b889b09ac9c33ec779eb6672f2f86a2be34db1faf7ee24f2fe34bc3baf770856",
+   "pin": "000001",
+   "old": {
+    "ok": false,
+    "error": "Error: error:1C800064:Provider routines::bad decrypt"
+   }
+  },
+  {
+   "ciphertext": "000102030405060708090a0b0c0d0e0f:84b6e2c7c0227e095dd99485651c094ebe76d283b085911170def5288fe103a35ef072bd557825b25df7a004c476a69c928a1c6da5910d5d2201e8a553f8b126b889b09ac9c33ec779eb6672f2f86a2be34db1faf7ee24f2fe34bc3baf770856",
+   "pin": "654321",
+   "old": {
+    "ok": false,
+    "error": "Error: error:1C800064:Provider routines::bad decrypt"
+   }
+  },
+  {
+   "ciphertext": "000102030405060708090a0b0c0d0e0f:84b6e2c7c0227e095dd99485651c094ebe76d283b085911170def5288fe103a35ef072bd557825b25df7a004c476a69c928a1c6da5910d5d2201e8a553f8b126b889b09ac9c33ec779eb6672f2f86a2be34db1faf7ee24f2fe34bc3baf770856",
+   "pin": "000120",
+   "old": {
+    "ok": true,
+    "value": "77+977+9cu+/vTDvv73vv70V77+977+9HCXvv73vv71677+9DO+/vTvvv73vv70dGu+/vTcw77+9dm/vv71m77+9X++/ve+/ve+/vR3vv73vv700Qu+/ve+/vWjUm3fvv710BO+/ve+/ve+/ve+/vT5k77+9eO+/ve+/vWvvv71F77+9TBrvv70R77+977+977+977+9Ve+/ve+/ve+/ve+/ve+/vRUp77+9fijvv71d77+9QXrvv70FO9iD",
+    "base64": true
+   }
+  }
+ ],
+ "corrupted": [
+  {
+   "name": "no colon",
+   "input": "000102030405060708090a0b0c0d0e0f84b6e2c7c0227e095dd99485651c094ebe76d283b085911170def5288fe103a35ef072bd557825b25df7a004c476a69c928a1c6da5910d5d2201e8a553f8b126b889b09ac9c33ec779eb6672f2f86a2be34db1faf7ee24f2fe34bc3baf770856",
+   "pin": "000000",
+   "old": {
+    "ok": false,
+    "error": "TypeError: Invalid initialization vector"
+   }
+  },
+  {
+   "name": "empty",
+   "input": "",
+   "pin": "000000",
+   "old": {
+    "ok": false,
+    "error": "TypeError: Invalid initialization vector"
+   }
+  },
+  {
+   "name": "iv too short",
+   "input": "0102030405060708090a0b0c0d0e0f:84b6e2c7c0227e095dd99485651c094ebe76d283b085911170def5288fe103a35ef072bd557825b25df7a004c476a69c928a1c6da5910d5d2201e8a553f8b126b889b09ac9c33ec779eb6672f2f86a2be34db1faf7ee24f2fe34bc3baf770856",
+   "pin": "000000",
+   "old": {
+    "ok": false,
+    "error": "TypeError: Invalid initialization vector"
+   }
+  },
+  {
+   "name": "iv too long",
+   "input": "000102030405060708090a0b0c0d0e0f00:84b6e2c7c0227e095dd99485651c094ebe76d283b085911170def5288fe103a35ef072bd557825b25df7a004c476a69c928a1c6da5910d5d2201e8a553f8b126b889b09ac9c33ec779eb6672f2f86a2be34db1faf7ee24f2fe34bc3baf770856",
+   "pin": "000000",
+   "old": {
+    "ok": false,
+    "error": "TypeError: Invalid initialization vector"
+   }
+  },
+  {
+   "name": "ciphertext truncated by one byte",
+   "input": "000102030405060708090a0b0c0d0e0f:84b6e2c7c0227e095dd99485651c094ebe76d283b085911170def5288fe103a35ef072bd557825b25df7a004c476a69c928a1c6da5910d5d2201e8a553f8b126b889b09ac9c33ec779eb6672f2f86a2be34db1faf7ee24f2fe34bc3baf7708",
+   "pin": "000000",
+   "old": {
+    "ok": false,
+    "error": "Error: error:1C80006B:Provider routines::wrong final block length"
+   }
+  },
+  {
+   "name": "ciphertext empty",
+   "input": "000102030405060708090a0b0c0d0e0f:",
+   "pin": "000000",
+   "old": {
+    "ok": false,
+    "error": "Error: error:1C80006B:Provider routines::wrong final block length"
+   }
+  },
+  {
+   "name": "last byte flipped",
+   "input": "000102030405060708090a0b0c0d0e0f:84b6e2c7c0227e095dd99485651c094ebe76d283b085911170def5288fe103a35ef072bd557825b25df7a004c476a69c928a1c6da5910d5d2201e8a553f8b126b889b09ac9c33ec779eb6672f2f86a2be34db1faf7ee24f2fe34bc3baf770857",
+   "pin": "000000",
+   "old": {
+    "ok": false,
+    "error": "Error: error:1C800064:Provider routines::bad decrypt"
+   }
+  },
+  {
+   "name": "non-hex in ciphertext",
+   "input": "000102030405060708090a0b0c0d0e0f:84b6e2c7c0227e095dd99485651c094ezz76d283b085911170def5288fe103a35ef072bd557825b25df7a004c476a69c928a1c6da5910d5d2201e8a553f8b126b889b09ac9c33ec779eb6672f2f86a2be34db1faf7ee24f2fe34bc3baf770856",
+   "pin": "000000",
+   "old": {
+    "ok": false,
+    "error": "Error: error:1C800064:Provider routines::bad decrypt"
+   }
+  },
+  {
+   "name": "odd hex length",
+   "input": "000102030405060708090a0b0c0d0e0f:84b6e2c7c0227e095dd99485651c094ebe76d283b085911170def5288fe103a35ef072bd557825b25df7a004c476a69c928a1c6da5910d5d2201e8a553f8b126b889b09ac9c33ec779eb6672f2f86a2be34db1faf7ee24f2fe34bc3baf7708560",
+   "pin": "000000",
+   "old": {
+    "ok": true,
+    "value": "abandon ability able about above absent absorb abstract absurd abuse access accident"
+   }
+  },
+  {
+   "name": "extra colon part",
+   "input": "000102030405060708090a0b0c0d0e0f:84b6e2c7c0227e095dd99485651c094ebe76d283b085911170def5288fe103a35ef072bd557825b25df7a004c476a69c928a1c6da5910d5d2201e8a553f8b126b889b09ac9c33ec779eb6672f2f86a2be34db1faf7ee24f2fe34bc3baf770856:ffff",
+   "pin": "000000",
+   "old": {
+    "ok": true,
+    "value": "abandon ability able about above absent absorb abstract absurd abuse access accident"
+   }
+  }
+ ],
+ "badPins": [
+  {
+   "name": "pin over 32 bytes",
+   "pin": "000000000000000000000000000000000",
+   "encryptOld": {
+    "ok": false,
+    "error": "RangeError: Invalid key length"
+   },
+   "decryptOld": {
+    "ok": false,
+    "error": "RangeError: Invalid key length"
+   }
+  },
+  {
+   "name": "non-ASCII pin",
+   "pin": "pïn",
+   "encryptOld": {
+    "ok": false,
+    "error": "RangeError: Invalid key length"
+   },
+   "decryptOld": {
+    "ok": false,
+    "error": "RangeError: Invalid key length"
+   }
+  },
+  {
+   "name": "non-ASCII pin that is 32 chars",
+   "pin": "éééééééééééééééééééééééééééééééé",
+   "encryptOld": {
+    "ok": false,
+    "error": "RangeError: Invalid key length"
+   },
+   "decryptOld": {
+    "ok": false,
+    "error": "RangeError: Invalid key length"
+   }
+  }
+ ]
+}

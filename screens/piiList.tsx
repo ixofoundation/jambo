@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/router';
-import { EventTimeline, RoomStateEvent } from 'matrix-js-sdk';
+import { EVENT_TIMELINE_FORWARDS, ROOM_STATE_EVENT_EVENTS } from 'lib/matrix/sdkConstants';
 
 import Header from '@components/Header/Header';
 import { ChevronRightIcon, FileCheckIcon } from '@components/Icons/icons';
@@ -64,13 +64,13 @@ export default function PiiListScreen() {
 
         // Live-refresh the list when a new ixo.pii.index state event lands.
         const room = mxClient.getRoom(roomId);
-        const liveState = room?.getLiveTimeline().getState(EventTimeline.FORWARDS);
+        const liveState = room?.getLiveTimeline().getState(EVENT_TIMELINE_FORWARDS);
         if (liveState) {
           const handler = (event: any) => {
             if (event?.getType?.() === 'ixo.pii.index') refresh();
           };
-          liveState.on(RoomStateEvent.Events, handler);
-          detach = () => liveState.off(RoomStateEvent.Events, handler);
+          liveState.on(ROOM_STATE_EVENT_EVENTS, handler);
+          detach = () => liveState.off(ROOM_STATE_EVENT_EVENTS, handler);
         }
       } catch (err: any) {
         if (!cancelled) setError(err?.message || 'Failed to load credential data');

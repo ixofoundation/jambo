@@ -2,7 +2,7 @@ import { MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 import { useRouter } from 'next/router';
 import cls from 'classnames';
-import { createQueryClient, createRegistry } from '@ixo/impactxclient-sdk';
+import { createChainQueryClient, decodeClaimAuthorization } from 'lib/chain/query';
 import { GrantAuthorization } from '@ixo/impactxclient-sdk/types/codegen/cosmos/authz/v1beta1/authz';
 import { createMatrixClaimBotClient } from '@ixo/matrixclient-sdk';
 import { Model } from 'survey-core';
@@ -525,9 +525,9 @@ export default function SubclaimModal({
     (async () => {
       try {
         const subclaimCol = await fetchCollectionByCollectionId(subclaimCollectionId);
-        const queryClient = await createQueryClient(CHAIN_RPC_URL);
+        const queryClient = await createChainQueryClient(CHAIN_RPC_URL);
         const granteeGrants = await queryClient.cosmos.authz.v1beta1.granteeGrants({ grantee: address });
-        const registry = createRegistry();
+        const registry = { decode: decodeClaimAuthorization };
         const grants = granteeGrants.grants as GrantAuthorization[];
         const hasSubmit = grants?.some((g) => {
           if (
@@ -565,9 +565,9 @@ export default function SubclaimModal({
     (async () => {
       try {
         const parentCol = await fetchCollectionByCollectionId(parentCollectionId);
-        const queryClient = await createQueryClient(CHAIN_RPC_URL);
+        const queryClient = await createChainQueryClient(CHAIN_RPC_URL);
         const granteeGrants = await queryClient.cosmos.authz.v1beta1.granteeGrants({ grantee: address });
-        const registry = createRegistry();
+        const registry = { decode: decodeClaimAuthorization };
         const grants = granteeGrants.grants as GrantAuthorization[];
         const hasEval = grants?.some((g) => {
           if (

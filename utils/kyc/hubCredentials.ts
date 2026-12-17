@@ -1,4 +1,4 @@
-import { createInvocation, serializeInvocation, signerFromMnemonic, type SupportedDID } from '@ixo/ucan';
+import type { SupportedDID } from '@ixo/ucan';
 
 import authConstants from '@constants/auth';
 import { HUB_CREDENTIALS_ABILITY, IDENTITY_LEVEL1_VCT, SELF_ISSUER_DID } from '@constants/self';
@@ -6,6 +6,7 @@ import { serverNowSeconds } from '@utils/self/serverTime';
 import { secureLoad } from '@utils/storage';
 import { AUTH_HUB_URL } from 'lib/authHub/config';
 import type { HubCredentialClaims, HubCredentialSummary } from 'types/kyc';
+import { onSignOut } from 'lib/session/signOutClear';
 
 /**
  * Client for the Auth Hub wallet's credentials API (`/api/credentials`), called
@@ -60,6 +61,9 @@ export function clearHubCredentialCache(): void {
   selfCredentialCache.clear();
   selfClaimsCache.clear();
 }
+
+// Cleared synchronously on every sign-out (providers/auth -> lib/session/signOutClear).
+onSignOut(clearHubCredentialCache);
 
 function readCache<T>(cache: Map<string, Cached<T>>, did: string): T | undefined {
   const hit = cache.get(did);
@@ -124,6 +128,9 @@ export async function hubCredentialsBearer(userDid: string, path: string): Promi
   if (!mnemonic || !userDid.startsWith('did:ixo:') || !address) {
     throw new HubCredentialsError('unauthorized', 'Signing key not available: please sign in again');
   }
+  // Loaded on first use: this module is reachable from the app shell (sign-out clears its cache).
+  // Before the clock read: the token lives 120 s from `now`, and a slow download must not eat it.
+  const { createInvocation, serializeInvocation, signerFromMnemonic } = await import('./hubUcan');
   const audience = await resolveHubDid();
   const now = await serverNowSeconds();
   try {

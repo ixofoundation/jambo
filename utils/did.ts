@@ -1,10 +1,13 @@
-import { createQueryClient, customMessages, ixo, utils } from '@ixo/impactxclient-sdk';
+import { MsgAddVerification, MsgCreateIidDocument, Verification } from '@ixo/impactxclient-sdk/codegen/ixo/iid/v1beta1/tx';
+import { VerificationMethod } from '@ixo/impactxclient-sdk/codegen/ixo/iid/v1beta1/types';
+import { createIidVerificationMethods } from '@ixo/impactxclient-sdk/messages/iid';
+import { createChainQueryClient } from 'lib/chain/query';
+import { generateSecpDid } from '@ixo/impactxclient-sdk/utils/did';
 import { AccountData, OfflineSigner } from '@cosmjs/proto-signing';
 import base58 from 'bs58';
 
 import { CHAIN_RPC_URL } from '../constants/common';
 import { decodeGrants, isAllowanceExpired, isAllowanceLimitReached, queryAddressAllowances } from './feegrant';
-import { signAndBroadcastWithMnemonic } from './transaction';
 
 /**
  * Checks if an iid document (did) exists
@@ -13,7 +16,7 @@ import { signAndBroadcastWithMnemonic } from './transaction';
  */
 export async function checkIidDocumentExists(did: string) {
   try {
-    const queryClient = await createQueryClient(CHAIN_RPC_URL);
+    const queryClient = await createChainQueryClient(CHAIN_RPC_URL);
     const iidDocumentResponse = await queryClient.ixo.iid.v1beta1.iidDocument({ id: did });
     if (!iidDocumentResponse?.iidDocument?.id) {
       return false;
@@ -35,6 +38,9 @@ export async function checkIidDocumentExists(did: string) {
  * @param offlineSigner - The offline signer to use to create iid document
  */
 export async function createIidDocument(did: string, offlineSigner: OfflineSigner) {
+  // The mnemonic signing client (cosmjs stargate) loads on use: the other helpers here are used
+  // by screens that never sign this way (claim form, KYC, airtime, settings).
+  const { signAndBroadcastWithMnemonic } = await import('./transaction');
   try {
     const accounts = await offlineSigner.getAccounts();
     const { address, pubkey } = (accounts[0] ?? {}) as AccountData;
@@ -49,9 +55,9 @@ export async function createIidDocument(did: string, offlineSigner: OfflineSigne
       : undefined;
     const trx = {
       typeUrl: '/ixo.iid.v1beta1.MsgCreateIidDocument',
-      value: ixo.iid.v1beta1.MsgCreateIidDocument.fromPartial({
+      value: MsgCreateIidDocument.fromPartial({
         id: did,
-        verifications: customMessages.iid.createIidVerificationMethods({
+        verifications: createIidVerificationMethods({
           did: did,
           pubkey: pubkey,
           address: address,
@@ -90,7 +96,7 @@ export async function createIidDocumentIfNotExists({
   if (!address) {
     throw new Error('Address is required to generate DID and query or create iid document');
   }
-  const did = utils.did.generateSecpDid(address);
+  const did = generateSecpDid(address);
   const didExists = await checkIidDocumentExists(did);
   if (!didExists) {
     if (!offlineSigner?.getAccounts) {
@@ -103,7 +109,7 @@ export async function createIidDocumentIfNotExists({
 
 export async function hasEd25519VerificationMethod(did: string, publicKeyBase58: string): Promise<boolean> {
   try {
-    const queryClient = await createQueryClient(CHAIN_RPC_URL);
+    const queryClient = await createChainQueryClient(CHAIN_RPC_URL);
     const iidDocumentResponse = await queryClient.ixo.iid.v1beta1.iidDocument({ id: did });
     const doc = iidDocumentResponse?.iidDocument;
     if (!doc) return false;
@@ -119,11 +125,11 @@ export function buildAddEd25519VerificationMsg(did: string, publicKey: Uint8Arra
   const pubKeyBase58 = base58.encode(publicKey);
   return {
     typeUrl: '/ixo.iid.v1beta1.MsgAddVerification',
-    value: ixo.iid.v1beta1.MsgAddVerification.fromPartial({
+    value: MsgAddVerification.fromPartial({
       id: did,
-      verification: ixo.iid.v1beta1.Verification.fromPartial({
+      verification: Verification.fromPartial({
         relationships: ['authentication', 'assertionMethod'],
-        method: ixo.iid.v1beta1.VerificationMethod.fromPartial({
+        method: VerificationMethod.fromPartial({
           id: did + '#' + pubKeyBase58,
           type: 'Ed25519VerificationKey2018',
           publicKeyBase58: pubKeyBase58,

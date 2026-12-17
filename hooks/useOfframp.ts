@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { prefetchSigner } from 'lib/chain/prefetchSigner';
+import { withReloadHeld } from 'lib/chunkRecovery';
 
 import { INJECTIVE_USDC_DENOM } from '@constants/usdc';
 import { OFFRAMP_DESTINATION } from '@constants/yellowcard';
 import { useAuth } from '@hooks/useAuth';
-import { SignBroadcastError } from 'lib/authHub/signAndBroadcast';
+import { SignBroadcastError } from 'lib/authHub/signBroadcastError';
 import {
   completeChainAddresses,
   resolvePreSellChainAddresses,
@@ -141,6 +143,8 @@ export interface WithdrawalPreview {
  * key is already in secure storage post-login).
  */
 export default function useOfframp() {
+  // This screen has a signing button: load the signer at idle, not on the first press.
+  useEffect(() => prefetchSigner(), []);
   const { address, did, onSign } = useAuth();
 
   const [stage, setStage] = useState<OfframpStage>('idle');
@@ -357,14 +361,11 @@ export default function useOfframp() {
   );
 
   /** Price the Skip bridge (ixo→Base) — how much USDC survives the hop. */
-  const quoteBridge = useCallback(
-    async (amountUsdc: number): Promise<BridgeRoute> => {
-      const r = await getBridgeRoute({ amountInMicro: toMicro(amountUsdc) });
-      setBridgeRoute(r);
-      return r;
-    },
-    [],
-  );
+  const quoteBridge = useCallback(async (amountUsdc: number): Promise<BridgeRoute> => {
+    const r = await getBridgeRoute({ amountInMicro: toMicro(amountUsdc) });
+    setBridgeRoute(r);
+    return r;
+  }, []);
 
   /** Price the route AND resolve every address it needs except the deposit
    *  address. Throws for an unexpected chain — always called BEFORE a YellowCard
@@ -401,80 +402,82 @@ export default function useOfframp() {
       /** The create response's `bridge_receiver`; asked for again when missing. */
       bridgeReceiver?: string | null;
       onSigning: () => void;
-    }): Promise<{ hash: string; confirmed: boolean }> => {
-      if (!address) throw new Error('Wallet address not available');
-      const amountInMicro = toMicro(params.amountUsdc);
+    }): Promise<{ hash: string; confirmed: boolean }> =>
+      // A payment in flight: a failed code download shows the notice, never a reload.
+      withReloadHeld(async () => {
+        if (!address) throw new Error('Wallet address not available');
+        const amountInMicro = toMicro(params.amountUsdc);
 
-      // The exact first-hop account this withdrawal may pay into, from the worker —
-      // never taken from the route reply (which could be tampered with).
-      const expectedReceiver =
-        params.bridgeReceiver ?? (await getBridgeReceiver(params.offrampId, await mintBearer())).bridge_receiver;
-      if (!expectedReceiver) throw new BridgeBuildError('the worker named no bridge receiver');
+        // The exact first-hop account this withdrawal may pay into, from the worker —
+        // never taken from the route reply (which could be tampered with).
+        const expectedReceiver =
+          params.bridgeReceiver ?? (await getBridgeReceiver(params.offrampId, await mintBearer())).bridge_receiver;
+        if (!expectedReceiver) throw new BridgeBuildError('the worker named no bridge receiver');
 
-      const { route: r, preSell } = params.prepared ?? (await prepareRoute(params.amountUsdc));
-      const chainIdsToAddresses = completeChainAddresses({
-        requiredChainAddresses: r.requiredChainAddresses,
-        preSell,
-        destinationAddress: params.destinationAddress,
-      });
-
-      const { chainId, msgs } = await buildBridgeTx({
-        amountInMicro,
-        quotedAmountOutMicro: r.amountOutMicro,
-        userAddress: address,
-        chainIdsToAddresses,
-        expectedReceiver,
-      });
-
-      // The USDC this transfer spends, read from the chain NOW — never the screen's earlier figure
-      // (on 14 Dec 2026 a stale one let a second, identical transfer be signed). Unreadable → no send.
-      const balance = await getWalletBalances(address, { usdc: SOURCE_DENOM, legacy: [] });
-      if (!balance.complete) throw new Error('Could not read the USDC balance before sending');
-      if (balance.usdc.usdcMicro < BigInt(amountInMicro)) throw new InsufficientUsdcError();
-
-      // jambo's session-key signer wraps the messages with the smart-account
-      // TxExtension and broadcasts; the auth provider shows the signing modal.
-      params.onSigning();
-      // Set by `onSigned` (inside the signer), before broadcast.
-      const signed: { hash: string | null } = { hash: null };
-      let confirmed = false;
-      try {
-        const result = await onSign(msgs, 'Withdraw USDC', {
-          memo: 'Withdraw USDC',
-          onSigned: (txHash) => {
-            signed.hash = txHash;
-            // The caller tells the worker right after broadcast; the background retry waits.
-            depositAttemptsRef.current[params.offrampId] = { lastAt: Date.now(), failingSince: null };
-            setPendingDeposits(
-              withDeposit(pendingDepositsRef.current, {
-                v: 1,
-                offrampId: params.offrampId,
-                txHash,
-                signedAt: Date.now(),
-                state: 'pending',
-              }),
-            );
-          },
+        const { route: r, preSell } = params.prepared ?? (await prepareRoute(params.amountUsdc));
+        const chainIdsToAddresses = completeChainAddresses({
+          requiredChainAddresses: r.requiredChainAddresses,
+          preSell,
+          destinationAddress: params.destinationAddress,
         });
-        signed.hash = result?.transactionHash?.toUpperCase() ?? signed.hash;
-        // The signer resolves only for a transaction in a block with code 0 (assertIsDeliverTxSuccess).
-        confirmed = result?.code === 0;
-      } catch (err) {
-        // Nothing went out (refused, or failed in its block): forget it so it can be sent again.
-        if (!(err instanceof SignBroadcastError && err.stage === 'maybe_sent' && signed.hash)) {
-          if (pendingDepositsRef.current[params.offrampId]) dropPending(params.offrampId);
-          throw err;
-        }
-        // Accepted for broadcast but not seen in a block yet: it may still land — keep it, and
-        // never send again until the chain says it failed.
-        console.warn('[offramp] broadcast not confirmed yet; tracking it', err);
-      }
-      const hash = signed.hash;
-      if (!hash) throw new Error('No transaction hash returned from signing');
 
-      void trackTx(chainId, hash).catch(() => undefined);
-      return { hash, confirmed };
-    },
+        const { chainId, msgs } = await buildBridgeTx({
+          amountInMicro,
+          quotedAmountOutMicro: r.amountOutMicro,
+          userAddress: address,
+          chainIdsToAddresses,
+          expectedReceiver,
+        });
+
+        // The USDC this transfer spends, read from the chain NOW — never the screen's earlier figure
+        // (on 14 Dec 2026 a stale one let a second, identical transfer be signed). Unreadable → no send.
+        const balance = await getWalletBalances(address, { usdc: SOURCE_DENOM, legacy: [] });
+        if (!balance.complete) throw new Error('Could not read the USDC balance before sending');
+        if (balance.usdc.usdcMicro < BigInt(amountInMicro)) throw new InsufficientUsdcError();
+
+        // jambo's session-key signer wraps the messages with the smart-account
+        // TxExtension and broadcasts; the auth provider shows the signing modal.
+        params.onSigning();
+        // Set by `onSigned` (inside the signer), before broadcast.
+        const signed: { hash: string | null } = { hash: null };
+        let confirmed = false;
+        try {
+          const result = await onSign(msgs, 'Withdraw USDC', {
+            memo: 'Withdraw USDC',
+            onSigned: (txHash) => {
+              signed.hash = txHash;
+              // The caller tells the worker right after broadcast; the background retry waits.
+              depositAttemptsRef.current[params.offrampId] = { lastAt: Date.now(), failingSince: null };
+              setPendingDeposits(
+                withDeposit(pendingDepositsRef.current, {
+                  v: 1,
+                  offrampId: params.offrampId,
+                  txHash,
+                  signedAt: Date.now(),
+                  state: 'pending',
+                }),
+              );
+            },
+          });
+          signed.hash = result?.transactionHash?.toUpperCase() ?? signed.hash;
+          // The signer resolves only for a transaction in a block with code 0 (assertIsDeliverTxSuccess).
+          confirmed = result?.code === 0;
+        } catch (err) {
+          // Nothing went out (refused, or failed in its block): forget it so it can be sent again.
+          if (!(err instanceof SignBroadcastError && err.stage === 'maybe_sent' && signed.hash)) {
+            if (pendingDepositsRef.current[params.offrampId]) dropPending(params.offrampId);
+            throw err;
+          }
+          // Accepted for broadcast but not seen in a block yet: it may still land — keep it, and
+          // never send again until the chain says it failed.
+          console.warn('[offramp] broadcast not confirmed yet; tracking it', err);
+        }
+        const hash = signed.hash;
+        if (!hash) throw new Error('No transaction hash returned from signing');
+
+        void trackTx(chainId, hash).catch(() => undefined);
+        return { hash, confirmed };
+      }),
     [address, onSign, prepareRoute, dropPending, setPendingDeposits, mintBearer],
   );
 
