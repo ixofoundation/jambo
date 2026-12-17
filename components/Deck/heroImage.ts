@@ -10,6 +10,8 @@ import imageHosts from './imageHosts.json';
 
 const HOSTS = new Set<string>(imageHosts.hosts);
 
+const OWN_MATRIX_MEDIA = /^\/_matrix\/media\/(?:v3|r0)\/download\/(?:test)?mx\.ixo\.earth\/[A-Za-z0-9_-]+$/;
+
 /** Card widths: the app column is at most 400 CSS px (--max-width). Every
  *  value is one of Next's default `deviceSizes`, or the optimiser answers 400. */
 export const HERO_WIDTHS = [640, 750, 828, 1080] as const;
@@ -39,6 +41,9 @@ export function isOptimisable(url: string | undefined | null): url is string {
   if (parsed.protocol !== 'https:') return false;
   if (parsed.username || parsed.password || parsed.port) return false;
   if (!HOSTS.has(parsed.hostname)) return false;
+  // Our Matrix servers also serve other servers' files: only their own go through
+  // the optimiser. /_next/image itself cannot check the path (Next 12 allows whole hosts).
+  if (/mx\.ixo\.earth$/.test(parsed.hostname) && !OWN_MATRIX_MEDIA.test(parsed.pathname)) return false;
   // The optimiser refuses SVG (dangerouslyAllowSVG is off), so do not even try.
   if (/\.svg$/i.test(parsed.pathname)) return false;
   return true;

@@ -91,6 +91,57 @@ export async function getLinkStatus(userDid: string): Promise<YomaLinkResult> {
   return parseLinkResult(await res.json());
 }
 
+/** How long the account-switch check waits for the worker before it shows the choice instead. */
+export const HANDOFF_VERIFY_TIMEOUT_MS = 4000;
+
+/**
+ * Asks the worker whether a hand-off is one it signed and has not expired
+ * (POST /v1/link/handoff/verify, `{ yref, ysig, yexp }` → `{ valid }`,
+ * UCAN-authenticated like the status read). The worker holds the signing
+ * key, so only it can tell a genuine hand-off from a crafted one with a
+ * well-formed `ysig`.
+ *
+ * True only for a 200 answer of exactly `{ valid: true }`. Everything else is
+ * false and never throws: `valid: false`, any other status (404 while a
+ * worker without this route is deployed), a malformed body, a network error,
+ * or no answer within `timeoutMs`. A false answer means "ask the person",
+ * never "switch". The three values are sent exactly as the redirect gave them.
+ */
+export async function verifyHandOff(
+  userDid: string,
+  handOff: YomaHandOff,
+  options?: { timeoutMs?: number },
+): Promise<boolean> {
+  const { yref, ysig, yexp } = handOff;
+  if (!yref || !ysig || !yexp) return false;
+  const timeoutMs = options?.timeoutMs ?? HANDOFF_VERIFY_TIMEOUT_MS;
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<false>((resolve) => {
+    timer = setTimeout(() => {
+      controller?.abort();
+      resolve(false);
+    }, timeoutMs);
+  });
+  const ask = (async (): Promise<boolean> => {
+    const workerDid = await fetchWorkerDid();
+    const res = await fetch(`${YOMA_SYNC_API_BASE}/v1/link/handoff/verify`, {
+      method: 'POST',
+      headers: { ...(await linkAuthHeaders(userDid, workerDid)), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ yref, ysig, yexp }),
+      signal: controller?.signal,
+    });
+    if (res.status !== 200) return false;
+    const body = (await res.json()) as { valid?: unknown } | null;
+    return body?.valid === true;
+  })().catch(() => false);
+  try {
+    return await Promise.race([ask, timedOut]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * The bind request body (POST /v1/link/bind), exactly the fields the worker
  * declares (its BindRequestSchema, on main and in its phone-matching version):

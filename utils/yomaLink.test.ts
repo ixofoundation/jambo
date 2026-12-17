@@ -5,12 +5,19 @@ import {
   clearLinkState,
   clearYref,
   handOffFromQuery,
+  isSignedHandOff,
+  markSignInOffered,
+  markAutoSwitched,
   markHandOffBound,
+  mismatchAction,
   peekHandOff,
   peekYref,
   saveHandOff,
+  signInPageAction,
   shouldBind,
   takeHandOffFromUrl,
+  wasSignInOffered,
+  wasAutoSwitched,
   wasHandOffBound,
 } from './yomaLink';
 
@@ -149,5 +156,158 @@ describe('shouldBind', () => {
   it('never re-binds a linked account', () => {
     expect(shouldBind({ email: null, yomaId: 'pu-1', contact: 'phone' }, fresh)).toBe(false);
     expect(shouldBind({ email: 'a@example.com', yomaId: 'pu-1', contact: 'email' }, { ...fresh, handOff })).toBe(false);
+  });
+});
+
+describe('sign-in offered and account-switch markers', () => {
+  const handOff = { yref: 'pu-1', ysig: 'sig', yexp: '1900000000' };
+
+  it('are kept per hand-off: a newer hand-off (any of the three changed) starts fresh', () => {
+    expect(markSignInOffered(handOff)).toBe(true);
+    expect(markAutoSwitched(handOff)).toBe(true);
+    expect(wasSignInOffered(handOff)).toBe(true);
+    expect(wasAutoSwitched(handOff)).toBe(true);
+    for (const newer of [
+      { ...handOff, yref: 'pu-2' },
+      { ...handOff, ysig: 'sig2' },
+      { ...handOff, yexp: '1900000001' },
+      { ...handOff, ysig: null, yexp: null },
+    ]) {
+      expect(wasSignInOffered(newer)).toBe(false);
+      expect(wasAutoSwitched(newer)).toBe(false);
+    }
+  });
+
+  it('are cleared with the hand-off (clearYref), and survive a switch-account logout (clearLinkState)', () => {
+    saveHandOff(handOff);
+    markSignInOffered(handOff);
+    markAutoSwitched(handOff);
+    clearLinkState();
+    expect(peekHandOff()).toEqual(handOff);
+    expect(wasSignInOffered(handOff)).toBe(true);
+    expect(wasAutoSwitched(handOff)).toBe(true);
+    clearYref();
+    expect(browser.sessionStorage.length).toBe(0);
+    expect(wasSignInOffered(handOff)).toBe(false);
+    expect(wasAutoSwitched(handOff)).toBe(false);
+  });
+
+  it('report false when storage refuses the write, so nothing automatic can repeat', () => {
+    vi.spyOn(browser.sessionStorage, 'setItem').mockImplementation(() => {
+      throw new Error('quota');
+    });
+    expect(markSignInOffered(handOff)).toBe(false);
+    expect(markAutoSwitched(handOff)).toBe(false);
+    expect(wasSignInOffered(handOff)).toBe(false);
+  });
+});
+
+/** A hand-off shaped like one the worker signs: a 43-character base64url ysig, yexp an hour ahead. */
+function signedHandOff(yref = 'pu-1') {
+  return { yref, ysig: 'Ab9_-'.repeat(8) + 'xyz', yexp: String(Math.floor(Date.now() / 1000) + 3600) };
+}
+
+describe('isSignedHandOff', () => {
+  const NOW = 1_800_000_000;
+  const ysig = 'Ab9_-'.repeat(8) + 'xyz';
+  const at = (yexp: string | null, sig: string | null = ysig) => ({ yref: 'pu-1', ysig: sig, yexp });
+
+  it("accepts the worker's shape: a 43-character base64url ysig and a yexp within its 24 hours", () => {
+    expect(ysig).toHaveLength(43);
+    expect(isSignedHandOff(at(String(NOW + 1)), NOW)).toBe(true);
+    expect(isSignedHandOff(at(String(NOW + 24 * 3600)), NOW)).toBe(true);
+  });
+
+  it('refuses an unsigned hand-off (yref alone, or a missing half)', () => {
+    expect(isSignedHandOff(at(null, null), NOW)).toBe(false);
+    expect(isSignedHandOff(at(String(NOW + 60), null), NOW)).toBe(false);
+    expect(isSignedHandOff(at(null), NOW)).toBe(false);
+  });
+
+  it('refuses an expired one, and one further ahead than the worker ever signs', () => {
+    expect(isSignedHandOff(at(String(NOW)), NOW)).toBe(false);
+    expect(isSignedHandOff(at(String(NOW - 1)), NOW)).toBe(false);
+    expect(isSignedHandOff(at(String(NOW + 24 * 3600 + 5 * 60 + 1)), NOW)).toBe(false);
+    expect(isSignedHandOff(at('9999999999'), NOW)).toBe(false);
+  });
+
+  it('refuses a crafted signature or expiry of the wrong shape', () => {
+    for (const sig of [
+      'sig',
+      'anything',
+      ysig.slice(1),
+      ysig + 'A',
+      ysig.slice(0, 42) + '=',
+      ysig.slice(0, 42) + '+',
+    ]) {
+      expect(isSignedHandOff(at(String(NOW + 60), sig), NOW)).toBe(false);
+    }
+    for (const yexp of ['', 'soon', '1.8e9', '-1', ' 1800000060', '18000000600000']) {
+      expect(isSignedHandOff(at(yexp), NOW)).toBe(false);
+    }
+  });
+});
+
+describe('signInPageAction', () => {
+  const handOff = signedHandOff();
+  const ready = { handOff, yomaSignInAvailable: true, hasError: false };
+
+  it('the welcome dialog for any waiting hand-off, signed or not: a click is needed', () => {
+    expect(signInPageAction(ready)).toBe('welcome');
+    expect(signInPageAction({ ...ready, handOff: { yref: 'pu-1', ysig: null, yexp: null } })).toBe('welcome');
+    expect(signInPageAction({ ...ready, handOff: { ...handOff, ysig: 'forged' } })).toBe('welcome');
+    expect(signInPageAction({ ...ready, nowSeconds: Number(handOff.yexp) })).toBe('welcome');
+  });
+
+  it('continues by itself only right after an automatic switch, while the hand-off is unexpired', () => {
+    markAutoSwitched(handOff);
+    expect(signInPageAction(ready)).toBe('continue');
+    expect(signInPageAction({ ...ready, nowSeconds: Number(handOff.yexp) })).toBe('welcome');
+  });
+
+  it("nothing without a hand-off (today's page), without Yoma sign-in, or on a sign-in error", () => {
+    expect(signInPageAction({ ...ready, handOff: null })).toBe('none');
+    expect(signInPageAction({ ...ready, yomaSignInAvailable: false })).toBe('none');
+    expect(signInPageAction({ ...ready, hasError: true })).toBe('none');
+  });
+
+  it('once per hand-off: nothing after it was offered (Not now, error, cancel, failed start, back button)', () => {
+    markSignInOffered(handOff);
+    expect(signInPageAction(ready)).toBe('none');
+    markAutoSwitched(handOff);
+    expect(signInPageAction(ready)).toBe('none');
+    expect(signInPageAction({ ...ready, handOff: { ...handOff, yref: 'pu-2' } })).toBe('welcome');
+  });
+});
+
+describe('mismatchAction', () => {
+  const handOff = signedHandOff();
+
+  it('asks the worker about a session older than the click on Yoma (the switch needs its yes)', () => {
+    expect(mismatchAction(handOff, true)).toBe('verify');
+  });
+
+  it('asks for an unsigned, expired or crafted hand-off: a link alone never ends a session', () => {
+    expect(mismatchAction({ yref: 'pu-1', ysig: null, yexp: null }, true)).toBe('ask');
+    expect(mismatchAction({ ...handOff, ysig: 'forged' }, true)).toBe('ask');
+    expect(mismatchAction({ ...handOff, yexp: '9999999999' }, true)).toBe('ask');
+    expect(mismatchAction(handOff, true, Number(handOff.yexp))).toBe('ask');
+  });
+
+  it("asks on the session the hand-off's own sign-in made: no loop", () => {
+    markSignInOffered(handOff);
+    expect(mismatchAction(handOff, true)).toBe('ask');
+  });
+
+  it('asks after one automatic switch, or when Yoma sign-in is not configured', () => {
+    expect(mismatchAction(handOff, false)).toBe('ask');
+    markAutoSwitched(handOff);
+    expect(mismatchAction(handOff, true)).toBe('ask');
+  });
+
+  it('a newer hand-off may switch again', () => {
+    markSignInOffered(handOff);
+    markAutoSwitched(handOff);
+    expect(mismatchAction({ ...handOff, yexp: String(Number(handOff.yexp) + 60) }, true)).toBe('verify');
   });
 });
