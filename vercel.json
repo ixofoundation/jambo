@@ -14,6 +14,20 @@
       "destination": "https://us.i.posthog.com/:path"
     }
   ],
+  "redirects": [
+    {
+      "source": "/_next/image",
+      "has": [
+        {
+          "type": "query",
+          "key": "url",
+          "value": "https://(?:test)?mx\\.ixo\\.earth/(?!_matrix/media/(?:v3|r0)/download/(?:test)?mx\\.ixo\\.earth/[A-Za-z0-9_-]+$).*"
+        }
+      ],
+      "destination": "/404",
+      "permanent": false
+    }
+  ],
   "headers": [
     {
       "source": "/fonts/nunito-v32/(.*)",

@@ -112,6 +112,8 @@ fix. `lib/chain/bech32Pin.test.ts` fails if the resolved version breaks again.
   `components/Deck/heroImage.ts`). `HeroImg` falls back to the original URL once if the optimiser
   fails. SVG and other hosts load directly. Every listed host can use our Vercel image quota: add hosts
   sparingly.
+  For our Matrix servers only their own media is allowed: `isOptimisable` checks it in the app and a
+  redirect in `vercel.json` refuses other servers' files on `/_next/image`.
 - **Blocksync:** read queries are GraphQL over GET without headers (no CORS preflight; the API answers
   with a weak ETag, so a repeat costs a 304). POST is used for long queries, mutations and as fallback
   (`utils/graphql.ts`).

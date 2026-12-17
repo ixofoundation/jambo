@@ -53,6 +53,8 @@ describe('hero image optimiser', () => {
       'https://example.com/a.png',
       'https://cellnode.ixo.world.evil.example/a.png', // suffix trick
       'https://evil.example/?u=https://cellnode.ixo.world/a.png',
+      'https://mx.ixo.earth/_matrix/media/v3/download/matrix.org/abc', // another server's file
+      'https://mx.ixo.earth/_matrix/media/v3/thumbnail/mx.ixo.earth/abc',
       'https://cellnode.ixo.world/public/logo.svg', // SVG
       'https://cellnode.ixo.world/public/LOGO.SVG',
       'https://user:pw@cellnode.ixo.world/public/a.png',
