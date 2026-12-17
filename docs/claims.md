@@ -97,25 +97,50 @@ When an authorized agent submits a claim:
 
 2. **Fill out form**: User completes the survey. Changes are auto-saved as a draft.
 
-3. **Submit**: On completion, the following steps execute:
-   1. **PIN prompt**: User enters their PIN
-   2. **Signing mnemonic**: Decrypt the existing signing mnemonic from Matrix room state, or generate a new one and store it (encrypted with PIN)
-   3. **Key derivation**: Derive an Ed25519 keypair from the signing mnemonic (`utils/veramo.ts`)
-   4. **DID verification method**: If the user's DID doesn't have an Ed25519 verification method, add one on-chain via `MsgUpdateIidDocument`
-   5. **Sign credential**: Create a Veramo agent, sign the survey data as a W3C Verifiable Credential (`signClaimCredential()`)
-   6. **Store in Matrix**: Save the signed VC to the Claim Bot, which returns a CID (content identifier)
-   7. **Blockchain transaction**: Broadcast `MsgSubmitClaim` (wrapped in `MsgExec` for authz) with the CID, collection ID, and agent details
-   8. **Cleanup**: Clear draft, close survey, refresh claims and bids
+3. **Submit**: On completion, `submitClaimOnce()` (`utils/claimSubmission.ts`) runs these steps, with the page's automatic reload held (`holdReload()`):
+   1. **Earlier submission**: If a submission of this collection is pending, find out what happened to it first (see [One claim per submission](#one-claim-per-submission))
+   2. **Key derivation**: Derive the Ed25519 keypair from the signing mnemonic kept in secure storage (`deriveEd25519KeyPairFromMnemonic()`, `utils/veramo.ts`)
+   3. **DID verification method**: If the user's DID doesn't have that Ed25519 verification method, add one on-chain via `MsgUpdateIidDocument` (`utils/did.ts`)
+   4. **Sign credential**: Sign the survey data as a W3C Verifiable Credential with an `Ed25519Signature2018` proof (`signClaimCredential()`, `utils/claimSigner.ts`, loaded at this moment)
+   5. **Store in Matrix**: Save the signed VC to the Claim Bot, which returns a CID (content identifier). The CID is the claim id
+   6. **Remember**: Save the pending submission before anything is broadcast
+   7. **Blockchain transaction**: Broadcast `MsgSubmitClaim` (wrapped in `MsgExec` for authz) with the claim id, collection ID, and agent details. The signer reports the tx hash and account sequence before broadcasting (`onSigned`)
+   8. **Cleanup**: Clear draft and pending record, close survey, refresh claims and bids
+
+### Claim signer
+
+`utils/claimSigner.ts` replaced the Veramo agent. Claims are judged and paid on the signed document, so its output must be byte-identical to Veramo's (same JSON, key order and JWS). `utils/claimSigner.golden.test.ts` checks this on many inputs against `utils/__golden__/claimCredential.golden.json`, recorded from Veramo, and has Veramo verify the new signer's output. Veramo is a dev dependency for this test only. Regenerate the fixture only from Veramo (`REGENERATE_CLAIM_GOLDEN=1 npx vitest run utils/claimSigner.golden.test.ts`), never to make a change pass.
+
+As before with Veramo, survey answers whose names have no colon are dropped by JSON-LD canonicalisation and are not covered by the signature (names such as `ixo:baseClaimCID` are). Changing that would change every signature.
+
+### One claim per submission
+
+Signing again makes a new credential and so a new claim id, so a retry after a broadcast that was not confirmed could make two claims. `utils/claimSubmission.ts` prevents that:
+
+- Before broadcasting, the submission is stored in its own localStorage key `jambo_claim_pending:<collectionId>`: claim id, collection, address, chain id, a SHA-256 fingerprint of the answers, tx hashes and the highest account sequence used. Not in the Redux draft: redux-persist rewrites the whole saved state from every tab, and writes too late. No answers are stored there.
+- On Submit, on "Try again" and when the form opens with a pending record, the app checks the chain first (account sequence, the sent txs by hash, then the claim by id):
+  - **landed** (this person's claim in this collection): success, nothing is sent ("Your claim was already submitted.");
+  - **certainly not landed**: same answers → the same claim id is sent again (the chain refuses a duplicate id, code 1105); changed answers → the new answers are signed;
+  - **may still arrive**: same answers → the same claim id again; changed answers → "Your earlier claim may still go through…" for 60 s, then an offer to send the earlier answers again;
+  - **check failed** (offline): an error, nothing is sent, the record is kept.
+- A failed resend counts as "already submitted" only after the claim is read from chain state; error text alone never counts.
+- Drafts carry a `draftId`. When a submission finishes, its draft id is recorded (`jambo_claim_pending:<collectionId>:done`), so another tab holding the same draft says "Your claim was already submitted." instead of sending it again.
+- Sign-out clears every `jambo_claim_pending:` key (`lib/session/signOutClear.ts`).
+
+Tests: `utils/claimSubmission.test.ts`, `store/slices/claimDraftsSlice.test.ts`.
 
 ### Key Files
 
-| File | Purpose |
-| --- | --- |
-| `screens/collectionDetail.tsx` | Orchestrates the full submission flow |
-| `utils/veramo.ts` | Ed25519 key derivation, Veramo agent creation, VC signing |
-| `utils/signingMnemonic.ts` | Signing mnemonic generation, encryption, storage in Matrix |
-| `utils/did.ts` | DID document checks, Ed25519 verification method registration |
-| `store/slices/claimDraftsSlice.ts` | Draft persistence |
+| File                                                               | Purpose                                                                        |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| `screens/collectionForm.tsx`                                       | The claim form; orchestrates the full submission flow                          |
+| `screens/collectionFormSurvey.ts`, `collectionFormSurveyLoader.ts` | SurveyJS code, loaded on demand (prefetched when a form button shows)          |
+| `utils/claimSubmission.ts`                                         | Pending record, chain check, one claim per submission                          |
+| `utils/claimSigner.ts`                                             | Claim credential signing (Ed25519Signature2018)                                |
+| `utils/veramo.ts`                                                  | Ed25519 key derivation from the signing mnemonic (name kept; no Veramo inside) |
+| `utils/signingMnemonic.ts`                                         | Signing mnemonic generation, encryption, storage in Matrix                     |
+| `utils/did.ts`                                                     | DID document checks, Ed25519 verification method registration                  |
+| `store/slices/claimDraftsSlice.ts`                                 | Draft persistence                                                              |
 
 ## Claim Drafts
 
@@ -124,7 +149,7 @@ Claim drafts are auto-saved as the user fills out a form:
 - **Trigger**: `survey.onValueChanged` fires on every field change
 - **Storage**: Redux store (`claimDraftsSlice`), keyed by `collectionId`
 - **Persistence**: The slice is persisted via `redux-persist` (survives page refreshes)
-- **Draft data**: `{ surveyMode, surveyTemplate, surveyData, updatedAt }`
+- **Draft data**: `{ surveyMode, surveyTemplate, surveyData, updatedAt, draftId }` (`draftId` is set on first save and kept while edited; it lets other tabs see that this draft was already submitted)
 - **Resume**: When returning to a collection with a draft, the button shows "Continue Claim" and restores the saved data
 - **Discard**: User can discard a draft via the close confirmation dialog
 

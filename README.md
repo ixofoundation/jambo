@@ -8,9 +8,9 @@ A mobile-first Next.js application for submitting verifiable claims against IXO 
 - **State**: Redux Toolkit + redux-persist
 - **Blockchain**: IXO (Cosmos SDK) via `@ixo/impactxclient-sdk`
 - **Auth**: Yoma SSO (OIDC/Keycloak + PKCE), WebAuthn/FIDO2 passkeys
-- **Data Store**: Matrix protocol via `matrix-js-sdk` + `@ixo/matrixclient-sdk`
+- **Data Store**: Matrix protocol via the IXO fork of `matrix-js-sdk` (45.2.0-ixo.4, loaded on demand) + `@ixo/matrixclient-sdk`
 - **Forms**: SurveyJS (dynamic claim/application forms)
-- **Credentials**: Veramo (W3C Verifiable Credentials, Ed25519 signing)
+- **Credentials**: W3C Verifiable Credentials signed with Ed25519Signature2018 (`utils/claimSigner.ts`)
 
 ## Getting Started
 
@@ -64,14 +64,22 @@ A mobile-first Next.js application for submitting verifiable claims against IXO 
 
    The app will be available at `http://localhost:3000`.
 
+5. **Checks before a pull request**
+
+   ```bash
+   yarn test     # unit tests (vitest), incl. the chain and claim-signer golden tests
+   yarn build    # production build; runs `next lint` like Vercel does, so a lint error fails it
+   yarn size     # first-load JS/CSS per route of that build (docs/performance.md)
+   ```
+
 ## SDKs
 
-| SDK | Description |
-| --- | --- |
-| [`@ixo/impactxclient-sdk`](https://www.npmjs.com/package/@ixo/impactxclient-sdk) | TypeScript SDK for the IXO blockchain. Transaction building, DID creation, signing, and Cosmos-based features. |
-| [`@ixo/matrixclient-sdk`](https://www.npmjs.com/package/@ixo/matrixclient-sdk) | Wrapper for IXO Matrix Bots (Claim Bot, Bid Bot, Room Bot). |
-| [`matrix-js-sdk`](https://www.npmjs.com/package/matrix-js-sdk) | Official Matrix client library for registration, login, and homeserver interaction. |
-| [`@ixo/names-client`](https://www.npmjs.com/package/@ixo/names-client) | Client for the IXO Names worker: names, avatars and Matrix user ids. See [Names](docs/names.md). |
+| SDK                                                                              | Description                                                                                                                              |
+| -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| [`@ixo/impactxclient-sdk`](https://www.npmjs.com/package/@ixo/impactxclient-sdk) | TypeScript SDK for the IXO blockchain. Transaction building, DID creation, signing, and Cosmos-based features.                           |
+| [`@ixo/matrixclient-sdk`](https://www.npmjs.com/package/@ixo/matrixclient-sdk)   | Wrapper for IXO Matrix Bots (Claim Bot, Bid Bot, Room Bot).                                                                              |
+| [`matrix-js-sdk`](https://github.com/ixofoundation/matrix-js-sdk) (IXO fork)     | Matrix client library, slimmed by IXO; installed from a GitHub release with the IXO crypto wasm. See [Performance](docs/performance.md). |
+| [`@ixo/names-client`](https://www.npmjs.com/package/@ixo/names-client)           | Client for the IXO Names worker: names, avatars and Matrix user ids. See [Names](docs/names.md).                                         |
 
 ## Project Structure
 
@@ -105,3 +113,4 @@ Detailed documentation is available in the [`docs/`](docs/) directory:
 - [Agent Application](docs/agent-application.md) -- Bid/agent application flow and authorization
 - [Project Structure](docs/project-structure.md) -- Architecture, routing, store, API routes, and environment variables
 - [Names](docs/names.md) -- IXO Names worker: who is resolved there, what stays local, local worker setup
+- [Performance](docs/performance.md) -- what must stay out of the app shell, Matrix fork and wasm, chain SDK, fonts, images, caching, measuring bundle size
