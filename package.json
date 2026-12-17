@@ -11,6 +11,7 @@
     "start": "next start",
     "lint": "next lint",
     "test": "vitest run",
+    "size": "node scripts/bundle-sizes.js",
     "format": "yarn prettier --write ."
   },
   "dependencies": {
