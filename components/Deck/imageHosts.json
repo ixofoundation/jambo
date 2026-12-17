@@ -1,4 +1,11 @@
 {
   "//": "Hosts whose entity hero images may go through the Next image optimiser (/_next/image). Exact host names only: Next 12.1.6 matches images.domains exactly, and every host here lets anyone use our optimiser (and the Vercel image quota) for files on it. Only IXO-run stores of entity profile media: cellnode mainnet (cellnode.ixo.world, legacy cellnode.ixo.earth), cellnode testnet (cellnode-pandora.ixo.earth), the IXO IPFS gateway, and the Matrix media of our homeservers (mx.ixo.earth, testmx.ixo.earth), where the Portal stores most profile images. devnet-cellnode is left out on purpose (dev only; the local rig must not fetch it). Read by next.config.js and components/Deck/heroImage.ts.",
-  "hosts": ["cellnode.ixo.world", "cellnode.ixo.earth", "cellnode-pandora.ixo.earth", "ipfs.gateway.ixo.world", "mx.ixo.earth", "testmx.ixo.earth"]
+  "hosts": [
+    "cellnode.ixo.world",
+    "cellnode.ixo.earth",
+    "cellnode-pandora.ixo.earth",
+    "ipfs.gateway.ixo.world",
+    "mx.ixo.earth",
+    "testmx.ixo.earth"
+  ]
 }
