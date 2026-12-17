@@ -15,7 +15,6 @@ import { BridgeBuildError, type BridgeRoute, buildBridgeTx, getBridgeRoute, trac
 import {
   type DepositStore,
   type PendingDeposits,
-  DEPOSIT_NOT_FOUND_AFTER_MS,
   DEPOSIT_RETRY_BUDGET_MS,
   DEPOSIT_RETRY_EVERY_MS,
   classifyDepositError,
@@ -24,8 +23,10 @@ import {
   withDeposit,
   withoutDeposit,
 } from 'lib/yellowcard/pendingDeposit';
+import { judgeTransfer, resendBlock, waitForTransfer } from 'lib/yellowcard/transferGuard';
 import { displayToBase } from '@utils/denomAmount';
 import { lookupIxoTx } from '@utils/ixoTxLookup';
+import { getWalletBalances } from '@utils/usdcBalance';
 import {
   type CreateResult,
   type OfframpCustomer,
@@ -81,6 +82,25 @@ const SOURCE_DENOM = INJECTIVE_USDC_DENOM;
 interface PreparedRoute {
   route: BridgeRoute;
   preSell: Record<string, string>;
+}
+
+/** What became of a signed transfer once the chain and the worker were asked. */
+type TransferOutcome = 'recorded' | 'retry' | 'not_through' | 'never_sent' | 'refused' | 'elsewhere' | 'checking';
+
+/** What "Complete" did: `sent` (a new transfer went out), `registered` (this browser's earlier
+ *  transfer went through and was recorded), `checking` (an earlier transfer is not settled on
+ *  chain yet: nothing new was sent), `in_progress` (the worker already holds a transfer, or the
+ *  withdrawal moved on: nothing was sent), `busy` (a send or registration for it is under way). */
+export type RetryResult = 'sent' | 'registered' | 'checking' | 'in_progress' | 'busy';
+
+/** The fresh USDC read right before signing showed less than the transfer. The wording keeps
+ *  "insufficient funds" so `offrampErrorMessage` gives the customer copy. */
+class InsufficientUsdcError extends Error {
+  constructor() {
+    super('insufficient funds: the wallet holds less USDC than this withdrawal (read just before signing)');
+    Object.setPrototypeOf(this, InsufficientUsdcError.prototype);
+    this.name = 'InsufficientUsdcError';
+  }
 }
 
 /** In-flight stage of a withdrawal, for UI feedback. */
@@ -145,6 +165,59 @@ export default function useOfframp() {
   const [stalledDeposits, setStalledDeposits] = useState<Record<string, true>>({});
   // Per record, this visit: when it was last sent to the worker, and since when it keeps failing.
   const depositAttemptsRef = useRef<Record<string, { lastAt: number; failingSince: number | null }>>({});
+  // Withdrawals with a send or a deposit registration under way, by off-ramp id. The ref is the
+  // lock (checked and taken synchronously, so a second tap or a re-render cannot slip past it);
+  // the state mirrors it so the screen can disable the buttons.
+  const busyIdsRef = useRef<Set<string>>(new Set());
+  const [busyIds, setBusyIds] = useState<Record<string, true>>({});
+  // A new withdrawal (no off-ramp id yet) under way: a second "Withdraw" does nothing.
+  const withdrawingRef = useRef(false);
+  // Withdrawals whose own signed transfer the chain has not settled yet: never sent again,
+  // shown as "checking your transfer" while the background check keeps asking.
+  const [checking, setChecking] = useState<Record<string, true>>({});
+  // Hashes the chain confirmed (code 0) this visit: registered again without asking the chain.
+  const confirmedRef = useRef<Set<string>>(new Set());
+  // Rows taken from a single-row answer (deposit registration, `GET /offramp/{id}`) are newer
+  // than any list request started before them: `refreshTransactions` keeps them.
+  const listGenRef = useRef(0);
+  const rowGenRef = useRef<Record<string, number>>({});
+
+  const lockId = useCallback((id: string): boolean => {
+    if (busyIdsRef.current.has(id)) return false;
+    busyIdsRef.current.add(id);
+    setBusyIds((s) => ({ ...s, [id]: true }));
+    return true;
+  }, []);
+  const unlockId = useCallback((id: string) => {
+    busyIdsRef.current.delete(id);
+    setBusyIds((s) => {
+      if (!s[id]) return s;
+      const next = { ...s };
+      delete next[id];
+      return next;
+    });
+  }, []);
+  const setCheckingFor = useCallback((id: string, on: boolean) => {
+    setChecking((s) => {
+      if (!!s[id] === on) return s;
+      const next = { ...s };
+      if (on) next[id] = true;
+      else delete next[id];
+      return next;
+    });
+  }, []);
+
+  /** Put one row, as the worker just answered it, into the list (newest first when new). */
+  const mergeTransaction = useCallback((row: OfframpTransaction) => {
+    rowGenRef.current[row.id] = ++listGenRef.current;
+    setTransactions((prev) => {
+      const i = prev.findIndex((t) => t.id === row.id);
+      if (i < 0) return [row, ...prev];
+      const next = prev.slice();
+      next[i] = row;
+      return next;
+    });
+  }, []);
 
   const setPendingDeposits = useCallback(
     (next: PendingDeposits) => {
@@ -166,60 +239,133 @@ export default function useOfframp() {
     return mintOfframpBearer(did);
   }, [did]);
 
+  const refreshTransactions = useCallback(async () => {
+    const gen = ++listGenRef.current;
+    const bearer = await mintBearer();
+    const res = await listOfframps(bearer);
+    // A row the worker answered on its own after this list was asked for is newer: keep it.
+    setTransactions((prev) =>
+      res.transactions.map((row) =>
+        (rowGenRef.current[row.id] ?? 0) > gen ? prev.find((p) => p.id === row.id) ?? row : row,
+      ),
+    );
+    return res.transactions;
+  }, [mintBearer]);
+
+  /** Forget this browser's record of a transfer — always together with a fresh look at the row,
+   *  so the screen never decides on a list from before. */
+  const dropPending = useCallback(
+    (offrampId: string) => {
+      setPendingDeposits(withoutDeposit(pendingDepositsRef.current, offrampId));
+      setCheckingFor(offrampId, false);
+      delete depositAttemptsRef.current[offrampId];
+      void refreshTransactions().catch(() => undefined);
+    },
+    [setPendingDeposits, setCheckingFor, refreshTransactions],
+  );
+
   /**
-   * Tell the worker about a signed transfer (`POST /offramp/{id}/deposit`). Recorded or
-   * failed on chain → the record goes; refused → kept as "couldn't confirm" (never re-sent);
+   * Tell the worker about a transfer the chain CONFIRMED (code 0) — `POST /offramp/{id}/deposit`.
+   * Never called for a transfer that is unknown or failed on chain. Recorded → the row the worker
+   * answers goes into the list before the record goes, then the list is read again; failed on
+   * chain (worker's view) → the record goes; refused → kept as "couldn't confirm" (never re-sent);
    * not reachable / not indexed yet → kept and tried again later. Returns what happened.
    */
-  const recordDeposit = useCallback(
-    async (offrampId: string, txHash: string): Promise<'recorded' | 'retry' | 'not_through' | 'refused' | 'elsewhere'> => {
+  const registerDeposit = useCallback(
+    async (offrampId: string, txHash: string): Promise<TransferOutcome> => {
       const attempts = depositAttemptsRef.current;
       const now = Date.now();
       attempts[offrampId] = { lastAt: now, failingSince: attempts[offrampId]?.failingSince ?? null };
       try {
-        await notifyDeposit(
+        const res = await notifyDeposit(
           offrampId,
           { skipTxHash: txHash, skipStatus: 'broadcast', sourceDenom: SOURCE_DENOM },
           await mintBearer(),
         );
-        setPendingDeposits(withoutDeposit(pendingDepositsRef.current, offrampId));
-        delete attempts[offrampId];
+        // The screen sees the recorded transfer in the same render the record goes.
+        if (res?.transaction?.id === offrampId) mergeTransaction(res.transaction);
+        dropPending(offrampId);
         return 'recorded';
       } catch (err) {
         const failure = classifyDepositError(err);
         console.warn('[offramp] deposit not recorded yet', err);
         if (failure.kind === 'tx_failed') {
-          setPendingDeposits(withoutDeposit(pendingDepositsRef.current, offrampId));
+          dropPending(offrampId);
           return 'not_through';
         }
         if (failure.kind === 'refused' || failure.kind === 'already_recorded') {
           const entry = pendingDepositsRef.current[offrampId];
           if (entry) setPendingDeposits(withDeposit(pendingDepositsRef.current, { ...entry, state: 'unconfirmed' }));
+          setCheckingFor(offrampId, false);
+          void refreshTransactions().catch(() => undefined);
           return failure.kind === 'refused' ? 'refused' : 'elsewhere';
         }
-        attempts[offrampId].failingSince = attempts[offrampId].failingSince ?? now;
+        const a = attempts[offrampId];
+        if (a) a.failingSince = a.failingSince ?? now;
         return 'retry';
       }
     },
-    [mintBearer, setPendingDeposits],
+    [mintBearer, mergeTransaction, dropPending, setPendingDeposits, setCheckingFor, refreshTransactions],
   );
 
-  const refreshTransactions = useCallback(async () => {
-    const bearer = await mintBearer();
-    const res = await listOfframps(bearer);
-    setTransactions(res.transactions);
-    return res.transactions;
-  }, [mintBearer]);
+  /**
+   * Settle a transfer this browser signed: ask the chain first, and only a confirmed success is
+   * registered with the worker. Failed on chain / never sent → the record goes (the withdrawal
+   * may then be sent again); not settled yet → kept, shown as "checking", asked again later.
+   */
+  const settleSigned = useCallback(
+    async (offrampId: string, txHash: string, signedAt: number): Promise<TransferOutcome> => {
+      const verdict = confirmedRef.current.has(txHash)
+        ? 'success'
+        : judgeTransfer(await lookupIxoTx(txHash), signedAt, Date.now());
+      if (verdict === 'success') {
+        confirmedRef.current.add(txHash);
+        setCheckingFor(offrampId, false);
+        return registerDeposit(offrampId, txHash);
+      }
+      if (verdict === 'failed' || verdict === 'never_sent') {
+        dropPending(offrampId);
+        return verdict === 'failed' ? 'not_through' : 'never_sent';
+      }
+      setCheckingFor(offrampId, true);
+      return 'checking';
+    },
+    [registerDeposit, dropPending, setCheckingFor],
+  );
+
+  /**
+   * Right after `sendBridge`: a confirmed transfer is registered; one whose confirmation timed
+   * out is watched on chain for a while (never sent again) — success → registered, failed →
+   * not through, still unknown → left to the background check.
+   */
+  const finishSent = useCallback(
+    async (offrampId: string, sent: { hash: string; confirmed: boolean }): Promise<TransferOutcome> => {
+      if (sent.confirmed) {
+        confirmedRef.current.add(sent.hash);
+        return registerDeposit(offrampId, sent.hash);
+      }
+      setCheckingFor(offrampId, true);
+      const verdict = await waitForTransfer({ txHash: sent.hash, lookup: lookupIxoTx });
+      if (verdict === 'success') {
+        confirmedRef.current.add(sent.hash);
+        setCheckingFor(offrampId, false);
+        return registerDeposit(offrampId, sent.hash);
+      }
+      if (verdict === 'failed') {
+        dropPending(offrampId);
+        return 'not_through';
+      }
+      return 'checking';
+    },
+    [registerDeposit, dropPending, setCheckingFor],
+  );
 
   /** Price the Skip bridge (ixo→Base) — how much USDC survives the hop. */
-  const quoteBridge = useCallback(
-    async (amountUsdc: number): Promise<BridgeRoute> => {
-      const r = await getBridgeRoute({ amountInMicro: toMicro(amountUsdc) });
-      setBridgeRoute(r);
-      return r;
-    },
-    [],
-  );
+  const quoteBridge = useCallback(async (amountUsdc: number): Promise<BridgeRoute> => {
+    const r = await getBridgeRoute({ amountInMicro: toMicro(amountUsdc) });
+    setBridgeRoute(r);
+    return r;
+  }, []);
 
   /** Price the route AND resolve every address it needs except the deposit
    *  address. Throws for an unexpected chain — always called BEFORE a YellowCard
@@ -242,10 +388,11 @@ export default function useOfframp() {
     [address, quoteBridge],
   );
 
-  /** Build + check the Skip messages, sign, remember the hash for this off-ramp BEFORE
-   *  broadcast, broadcast via the session-key signer, then register it with Skip's relay.
-   *  `onSigning` fires right before the signature (from then on money may move).
-   *  Returns the ixo source tx hash; a broadcast that may still land is returned too. */
+  /** Build + check the Skip messages, read the USDC balance afresh, sign, remember the hash for
+   *  this off-ramp BEFORE broadcast, broadcast via the session-key signer, then register it with
+   *  Skip's relay. `onSigning` fires right before the signature (from then on money may move).
+   *  Returns the ixo source tx hash and whether the chain confirmed it (code 0); a broadcast
+   *  whose confirmation timed out (it may still land) comes back with `confirmed: false`. */
   const sendBridge = useCallback(
     async (params: {
       offrampId: string;
@@ -255,7 +402,7 @@ export default function useOfframp() {
       /** The create response's `bridge_receiver`; asked for again when missing. */
       bridgeReceiver?: string | null;
       onSigning: () => void;
-    }): Promise<string> =>
+    }): Promise<{ hash: string; confirmed: boolean }> =>
       // A payment in flight: a failed code download shows the notice, never a reload.
       withReloadHeld(async () => {
         if (!address) throw new Error('Wallet address not available');
@@ -282,11 +429,18 @@ export default function useOfframp() {
           expectedReceiver,
         });
 
+        // The USDC this transfer spends, read from the chain NOW — never the screen's earlier figure
+        // (on 14 Dec 2026 a stale one let a second, identical transfer be signed). Unreadable → no send.
+        const balance = await getWalletBalances(address, { usdc: SOURCE_DENOM, legacy: [] });
+        if (!balance.complete) throw new Error('Could not read the USDC balance before sending');
+        if (balance.usdc.usdcMicro < BigInt(amountInMicro)) throw new InsufficientUsdcError();
+
         // jambo's session-key signer wraps the messages with the smart-account
         // TxExtension and broadcasts; the auth provider shows the signing modal.
         params.onSigning();
         // Set by `onSigned` (inside the signer), before broadcast.
         const signed: { hash: string | null } = { hash: null };
+        let confirmed = false;
         try {
           const result = await onSign(msgs, 'Withdraw USDC', {
             memo: 'Withdraw USDC',
@@ -306,22 +460,25 @@ export default function useOfframp() {
             },
           });
           signed.hash = result?.transactionHash?.toUpperCase() ?? signed.hash;
+          // The signer resolves only for a transaction in a block with code 0 (assertIsDeliverTxSuccess).
+          confirmed = result?.code === 0;
         } catch (err) {
           // Nothing went out (refused, or failed in its block): forget it so it can be sent again.
           if (!(err instanceof SignBroadcastError && err.stage === 'maybe_sent' && signed.hash)) {
-            setPendingDeposits(withoutDeposit(pendingDepositsRef.current, params.offrampId));
+            if (pendingDepositsRef.current[params.offrampId]) dropPending(params.offrampId);
             throw err;
           }
-          // Accepted for broadcast but not seen in a block yet: it may still land — keep it.
+          // Accepted for broadcast but not seen in a block yet: it may still land — keep it, and
+          // never send again until the chain says it failed.
           console.warn('[offramp] broadcast not confirmed yet; tracking it', err);
         }
         const hash = signed.hash;
         if (!hash) throw new Error('No transaction hash returned from signing');
 
         void trackTx(chainId, hash).catch(() => undefined);
-        return hash;
+        return { hash, confirmed };
       }),
-    [address, onSign, prepareRoute, setPendingDeposits, mintBearer],
+    [address, onSign, prepareRoute, dropPending, setPendingDeposits, mintBearer],
   );
 
   /** Preview a withdrawal end-to-end: price the bridge, then quote YC on the
@@ -369,10 +526,16 @@ export default function useOfframp() {
    *  2. authorize (UCAN) + create the YC sell (with `sourceDenom`) → get the
    *     crypto deposit address;
    *  3. bridge the user's ixo USDC to that address via Skip (user signs);
-   *  4. notify the worker of the source tx (+ `sourceDenom`) so it can track to completion.
+   *  4. once the chain confirms the transfer, notify the worker of it (+ `sourceDenom`) so it
+   *     can track to completion.
+   * One at a time: a second call while one runs is refused without touching any state.
    */
   const withdraw = useCallback(
     async (params: WithdrawParams): Promise<CreateResult> => {
+      if (withdrawingRef.current) throw new Error('A withdrawal is already being sent');
+      withdrawingRef.current = true;
+      // The new withdrawal's id, locked against "Complete" and the background check while it is sent.
+      let lockedId: string | null = null;
       setError(null);
       setErrorDetails(null);
       // Flips once the user is asked to sign the bridge transfer. Before that
@@ -439,7 +602,9 @@ export default function useOfframp() {
         }
 
         setStage('bridging');
-        const sourceTxHash = await sendBridge({
+        if (lockId(created.id)) lockedId = created.id;
+        else throw new Error('This withdrawal is already being sent');
+        const sent = await sendBridge({
           offrampId: created.id,
           amountUsdc: params.amountUsdc,
           destinationAddress: created.deposit_address,
@@ -452,9 +617,10 @@ export default function useOfframp() {
         });
 
         setStage('notifying');
-        const recorded = await recordDeposit(created.id, sourceTxHash);
-        // `retry`: the transfer is on its way and remembered here; the worker is told again
-        // shortly (the history shows it as sending). The others need the customer to know.
+        const recorded = await finishSent(created.id, sent);
+        // `retry`: the transfer went through and is remembered here; the worker is told again
+        // shortly (the history shows it as sending). `checking`: the chain has not settled it yet —
+        // it is watched, never sent again. The others need the customer to know.
         if (recorded === 'not_through' || recorded === 'refused' || recorded === 'elsewhere') {
           setStage('error');
           setError(
@@ -480,53 +646,99 @@ export default function useOfframp() {
         setError(offrampErrorMessage(err, { fundsMayHaveMoved }));
         setErrorDetails(rampApiErrorDetails(err));
         throw err;
+      } finally {
+        withdrawingRef.current = false;
+        if (lockedId) unlockId(lockedId);
       }
     },
-    [mintBearer, prepareRoute, sendBridge, recordDeposit, refreshTransactions],
+    [mintBearer, prepareRoute, sendBridge, finishSent, refreshTransactions, lockId, unlockId],
   );
 
-  /** Re-run ONLY the bridge leg for an existing sell whose YC settlement is
-   *  still open (deposit address unchanged), for when the first attempt was
-   *  cancelled / failed before the crypto reached YellowCard. Always bridges the
-   *  withdrawable USDC — the screen does not offer this for a legacy-USDC row
-   *  (the worker 409s a denom other than the stored one), nor while a transfer
-   *  signed for this withdrawal is still unrecorded (`pendingDeposits`). */
+  /** Re-run ONLY the bridge leg for an existing sell whose YC settlement is still open (deposit
+   *  address unchanged), for when the first attempt never went through. Always bridges the
+   *  withdrawable USDC. A new transfer is signed only when ALL of these hold:
+   *   - nothing is being sent or registered for this withdrawal right now (per-id lock);
+   *   - any transfer this browser signed for it is provably not through on chain (in a block
+   *     with a failure code, or never seen): one that went through is registered instead, one
+   *     not settled yet is watched ("checking") — never sent again;
+   *   - the withdrawal as the worker has it NOW (`GET /offramp/{id}`, not the list on screen)
+   *     still waits for its first transfer (lib/yellowcard/transferGuard `resendBlock`);
+   *   - the wallet's USDC, read just before signing, covers it (`sendBridge`). */
   const retryBridge = useCallback(
-    async (tx: OfframpTransaction): Promise<void> => {
-      if (!tx.deposit_address) throw new Error('No deposit address on this withdrawal.');
-      if (pendingDepositsRef.current[tx.id]) throw new Error('A transfer for this withdrawal is still being checked.');
-      const amountUsdc = tx.send_amount_usdc ?? tx.amount_usd;
-      if (amountUsdc == null) throw new Error('Unknown send amount for this withdrawal.');
+    async (tx: OfframpTransaction): Promise<RetryResult> => {
+      if (!lockId(tx.id)) return 'busy';
       setError(null);
       setErrorDetails(null);
       let fundsMayHaveMoved = false;
       try {
+        // 1. A transfer this browser signed for this withdrawal: the chain decides.
+        const entry = pendingDepositsRef.current[tx.id];
+        if (entry) {
+          if (entry.state === 'unconfirmed') return 'in_progress';
+          const settled = await settleSigned(tx.id, entry.txHash, entry.signedAt);
+          // Not settled yet: watched (the row says "checking"), never sent again.
+          if (settled === 'checking') return 'checking';
+          if (settled === 'refused') {
+            setError(OFFRAMP_DEPOSIT_UNCONFIRMED);
+            return 'in_progress';
+          }
+          if (settled === 'elsewhere') {
+            setError(OFFRAMP_DEPOSIT_RECORDED_ELSEWHERE);
+            return 'in_progress';
+          }
+          if (settled === 'recorded' || settled === 'retry') return 'registered';
+          // `not_through` / `never_sent`: nothing moved — a new transfer may go, if the worker agrees.
+        }
+
+        // 2. The withdrawal as the worker has it now. Unreachable → nothing is sent.
+        const fresh = (await getOfframp(tx.id, await mintBearer())).transaction;
+        mergeTransaction(fresh);
+        const legacy = !!fresh.source_denom && fresh.source_denom !== SOURCE_DENOM;
+        if (legacy || resendBlock(fresh, Date.now()) !== null) return 'in_progress';
+        const amountUsdc = fresh.send_amount_usdc ?? fresh.amount_usd;
+        if (amountUsdc == null || !fresh.deposit_address) throw new Error('Unknown send amount for this withdrawal.');
+
+        // 3. Send (the balance is read again right before signing).
         const prepared = await prepareRoute(amountUsdc);
-        const sourceTxHash = await sendBridge({
-          offrampId: tx.id,
+        const sent = await sendBridge({
+          offrampId: fresh.id,
           amountUsdc,
-          destinationAddress: tx.deposit_address,
+          destinationAddress: fresh.deposit_address,
           prepared,
           onSigning: () => {
             fundsMayHaveMoved = true;
           },
         });
-        const recorded = await recordDeposit(tx.id, sourceTxHash);
+        const recorded = await finishSent(fresh.id, sent);
         if (recorded === 'not_through') setError(OFFRAMP_NOT_THROUGH);
         else if (recorded === 'refused') setError(OFFRAMP_DEPOSIT_UNCONFIRMED);
         else if (recorded === 'elsewhere') setError(OFFRAMP_DEPOSIT_RECORDED_ELSEWHERE);
-        await refreshTransactions().catch(() => undefined);
+        return 'sent';
       } catch (err) {
         setError(offrampErrorMessage(err, { fundsMayHaveMoved }));
         setErrorDetails(rampApiErrorDetails(err));
         throw err;
+      } finally {
+        unlockId(tx.id);
+        void refreshTransactions().catch(() => undefined);
       }
     },
-    [prepareRoute, sendBridge, recordDeposit, refreshTransactions],
+    [
+      lockId,
+      unlockId,
+      settleSigned,
+      mintBearer,
+      mergeTransaction,
+      prepareRoute,
+      sendBridge,
+      finishSent,
+      refreshTransactions,
+    ],
   );
 
-  // Signed transfers the worker has not recorded yet: tell it again (every 15 s at most per
-  // record, for up to 15 min per visit), drop records it has (or that never went out).
+  // Signed transfers the worker has not recorded yet (every 15 s at most per record): ask the
+  // chain, register the ones that went through (told again for up to 15 min of failures per
+  // visit), drop the ones that failed or never went out (with a fresh list), keep watching the rest.
   useEffect(() => {
     const entries = Object.values(pendingDeposits);
     if (!did || entries.length === 0) return;
@@ -534,26 +746,31 @@ export default function useOfframp() {
     const run = async () => {
       for (const entry of entries) {
         if (cancelled) return;
-        const row = transactions.find((t) => t.id === entry.offrampId);
+        const id = entry.offrampId;
+        const row = transactions.find((t) => t.id === id);
         if (row?.skip_tx_hash && row.skip_tx_hash.toUpperCase() === entry.txHash) {
-          setPendingDeposits(withoutDeposit(pendingDepositsRef.current, entry.offrampId));
+          // The list on screen already shows the worker holding this very transfer.
+          setPendingDeposits(withoutDeposit(pendingDepositsRef.current, id));
+          setCheckingFor(id, false);
           continue;
         }
-        if (entry.state !== 'pending' || stalledDeposits[entry.offrampId]) continue;
-        const a = depositAttemptsRef.current[entry.offrampId];
+        if (entry.state !== 'pending' || stalledDeposits[id]) continue;
+        const a = depositAttemptsRef.current[id];
         const now = Date.now();
         if (a && now - a.lastAt < DEPOSIT_RETRY_EVERY_MS) continue;
         if (a?.failingSince != null && now - a.failingSince >= DEPOSIT_RETRY_BUDGET_MS) {
-          // Not recordable for 15 minutes: never went out? The chain says.
-          const onChain = await lookupIxoTx(entry.txHash);
-          if ((onChain?.found && onChain.code !== 0) || (onChain && !onChain.found && now - entry.signedAt > DEPOSIT_NOT_FOUND_AFTER_MS)) {
-            setPendingDeposits(withoutDeposit(pendingDepositsRef.current, entry.offrampId));
-          } else {
-            setStalledDeposits((s) => ({ ...s, [entry.offrampId]: true }));
-          }
+          // Through on chain, but the worker would not record it for 15 minutes: "couldn't confirm".
+          setStalledDeposits((s) => ({ ...s, [id]: true }));
           continue;
         }
-        await recordDeposit(entry.offrampId, entry.txHash);
+        // A send or a registration for it is under way: that one settles it.
+        if (!lockId(id)) continue;
+        try {
+          depositAttemptsRef.current[id] = { lastAt: now, failingSince: a?.failingSince ?? null };
+          await settleSigned(id, entry.txHash, entry.signedAt);
+        } finally {
+          unlockId(id);
+        }
       }
     };
     void run();
@@ -562,7 +779,17 @@ export default function useOfframp() {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [did, pendingDeposits, stalledDeposits, transactions, recordDeposit, setPendingDeposits]);
+  }, [
+    did,
+    pendingDeposits,
+    stalledDeposits,
+    transactions,
+    settleSigned,
+    setPendingDeposits,
+    setCheckingFor,
+    lockId,
+    unlockId,
+  ]);
 
   // What the history shows per withdrawal: still being recorded, or "couldn't confirm".
   const depositStates: Record<string, 'pending' | 'unconfirmed'> = {};
@@ -601,6 +828,12 @@ export default function useOfframp() {
     /** Transfers signed for these withdrawals but not recorded by the worker yet (by off-ramp
      *  id): never offer to send these again. `unconfirmed` = the worker could not confirm it. */
     depositStates,
+    /** Withdrawals with a send or a deposit registration under way (by off-ramp id): their
+     *  buttons stay disabled. */
+    inFlight: busyIds,
+    /** Withdrawals whose own transfer the chain has not settled yet (by off-ramp id): "checking
+     *  your transfer", never sent again. */
+    checking,
     bridgeRoute,
     previewWithdrawal,
     withdraw,

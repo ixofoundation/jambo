@@ -6,8 +6,10 @@ import type { StdFee } from '@cosmjs/stargate';
  *
  * The limit normally comes from simulating the exact transaction (TxBody
  * including the smart-account TxExtension) and adding headroom. Only when the
- * simulation itself fails does the app fall back to a fixed per-message
- * estimate, or the caller's own limit.
+ * simulation cannot be run (RPC unreachable, no answer) does the app fall back
+ * to a fixed per-message estimate, or the caller's own limit. A simulation the
+ * chain ran and refused (e.g. insufficient funds) is never sent at all
+ * (`signAndBroadcast.ts`, `simulationRejection`).
  */
 
 /** The price every transaction pays: 0.035 uixo per unit of gas, kept in milli-uixo so the fee is exact. */

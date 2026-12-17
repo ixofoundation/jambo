@@ -429,8 +429,12 @@ export function nextStep(
  * claims module's `ErrClaimDuplicate` (code 1105, "claim with id already exists") for this id.
  * Seen on the chain as `Code: 1105; Raw log: failed to execute message; … : id <claimId>: claim with
  * id already exists` (the probe in reports/2026-12-16-jambo-slim/results/double-claim.md).
+ * The signer simulates first, so the refusal normally comes from the simulation: the same text,
+ * wrapped by the node in its own code.
  */
 export function isClaimDuplicateError(err: unknown, claimId: string): boolean {
+  const simulated = simulationRefusal(err);
+  if (simulated !== null) return simulated.includes(`id ${claimId}: claim with id already exists`);
   if (!isSignBroadcastError(err) || err.stage !== 'failed_on_chain') return false;
   const message = err.message;
   return /\bCode: 1105;/.test(message) && message.includes(`id ${claimId}: claim with id already exists`);
@@ -438,7 +442,25 @@ export function isClaimDuplicateError(err: unknown, claimId: string): boolean {
 
 /** CheckTx refused the resend because an earlier send of this account is still waiting in the mempool. */
 function isSequenceMismatch(err: unknown): boolean {
-  return isSignBroadcastError(err) && err.stage === 'not_sent' && /account sequence mismatch/i.test(err.message);
+  return (
+    isSignBroadcastError(err) &&
+    err.stage === 'not_sent' &&
+    /account sequence mismatch/i.test(simulationRefusal(err) ?? err.message)
+  );
+}
+
+/**
+ * The chain's own text when it refused the transaction in the simulation, before anything was
+ * signed (`SimulationRejectedError` in lib/authHub/signAndBroadcast, by name for the same reason as
+ * `SignBroadcastErrorLike`), else null.
+ */
+function simulationRefusal(err: unknown): string | null {
+  if (!isSignBroadcastError(err) || err.stage !== 'not_sent') return null;
+  const original = (err as { original?: unknown }).original as
+    | { name?: unknown; chainLog?: unknown }
+    | null
+    | undefined;
+  return original?.name === 'SimulationRejectedError' ? String(original.chainLog ?? '') : null;
 }
 
 // ---------------------------------------------------------------- one submission
@@ -609,7 +631,8 @@ export async function submitClaimOnce(input: SubmitClaimInput): Promise<SubmitCl
       // The chain refused it. If that is because a claim with this id is already there (the
       // duplicate error, or — on a resend — no authorization left because the first one used up the
       // person's quota), it counts only once the claim is confirmed on chain as this person's.
-      if (err.stage === 'failed_on_chain' && (isClaimDuplicateError(err, sent.claimId) || resend)) {
+      const refused = err.stage === 'failed_on_chain' || simulationRefusal(err) !== null;
+      if (refused && (isClaimDuplicateError(err, sent.claimId) || resend)) {
         const claim = await checkDeps.readClaim(sent.claimId);
         if (claim && ours(claim, current)) {
           return finish({

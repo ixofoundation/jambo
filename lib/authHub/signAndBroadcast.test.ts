@@ -2,7 +2,7 @@ import { cosmos } from '@ixo/impactxclient-sdk';
 import Long from 'long';
 import { describe, expect, it, vi } from 'vitest';
 
-import { estimateFee, simulateGas, type TxSimulator } from './signAndBroadcast';
+import { SimulationRejectedError, estimateFee, simulateGas, type TxSimulator } from './signAndBroadcast';
 
 const SEQUENCE = 42;
 const signer = {
@@ -77,6 +77,53 @@ describe('estimateFee', () => {
       gas: '600000',
     });
     expect(warn).toHaveBeenCalledOnce();
+    warn.mockRestore();
+  });
+
+  it('falls back on an RPC outage (fetch failure, HTTP / JSON-RPC errors, a missing route)', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const outages = [
+      new TypeError('fetch failed'),
+      new Error('Bad status on response: 503'),
+      new Error('Request timed out'),
+      new Error('Query failed with (6): unknown query path'),
+    ];
+    for (const outage of outages) {
+      const { client } = simulator(outage);
+      await expect(estimateFee(client, signer, txBodyBytes, SEQUENCE, 1)).resolves.toEqual({
+        amount: [{ denom: 'uixo', amount: '14875' }],
+        gas: '425000',
+      });
+    }
+    warn.mockRestore();
+  });
+
+  it('never falls back when the chain ran the simulation and found insufficient funds', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // The exact shape ixo-5 returns (read-only simulate probe, 14 Dec 2026).
+    const { client } = simulator(
+      new Error(
+        "Query failed with (6): rpc error: code = Unknown desc = failed to execute message; message index: 0: spendable balance 0ibc/USDC is smaller than 130940000ibc/USDC: insufficient funds [cosmos/cosmos-sdk@v0.50.10/x/bank/keeper/send.go:279] with gas used: '37871': unknown request",
+      ),
+    );
+    const err = await estimateFee(client, signer, txBodyBytes, SEQUENCE, 1).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SimulationRejectedError);
+    expect((err as SimulationRejectedError).reason).toBe('insufficient_funds');
+    expect((err as Error).message).toMatch(/insufficient funds/i);
+    warn.mockRestore();
+  });
+
+  it('never falls back on any other refusal the chain reports (wrong sequence, invalid tx)', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { client } = simulator(
+      new Error(
+        "Query failed with (6): rpc error: code = Unknown desc = account sequence mismatch, expected 1, got 0: incorrect account sequence [cosmos/cosmos-sdk@v0.50.10/x/auth/ante/sigverify.go:290] with gas used: '16427': unknown request",
+      ),
+    );
+    const err = await estimateFee(client, signer, txBodyBytes, SEQUENCE, 1).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SimulationRejectedError);
+    expect((err as SimulationRejectedError).reason).toBe('rejected');
+    expect((err as Error).message).not.toMatch(/insufficient funds/i);
     warn.mockRestore();
   });
 
