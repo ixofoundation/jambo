@@ -1,5 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ixo } from '@ixo/impactxclient-sdk';
+import { prefetchSigner } from 'lib/chain/prefetchSigner';
+import { withReloadHeld } from 'lib/chunkRecovery';
+import { MsgTransferCredit } from '@ixo/impactxclient-sdk/codegen/ixo/token/v1beta1/tx';
 
 import { AIRTIME_VOUCHER_URL } from '@constants/airtimeVoucher';
 import { BackgroundSetupContext } from '@contexts/backgroundSetup';
@@ -127,6 +129,8 @@ function browserStore(): KeyValueStore | null {
 }
 
 export default function useAirtimeSwap() {
+  // This screen has a signing button: load the signer at idle, not on the first press.
+  useEffect(() => prefetchSigner(), []);
   const { address, onSign, matrixRoomId } = useAuth();
   const { getMatrixClient, awaitCompletion } = useContext(BackgroundSetupContext);
 
@@ -330,70 +334,72 @@ export default function useAirtimeSwap() {
    * the stored burn is checked the same way.
    */
   const burn = useCallback(
-    async (swap: StoredSwap, amount: number, asked?: { burn: SwapBurnMessage; swap: Swap }) => {
-      if (!address) return;
-      // The one gate. Anything else (a burn already signed, no time left) is never signed here.
-      if (!canSignBurn(swap, Date.now())) {
-        if (swap.burn !== 'none') await redeem(swap);
-        else refuse(RAN_OUT_COPY, 'burn', swap);
-        return;
-      }
-      let fields;
-      try {
-        fields = checkSwapBurn({
-          burn: asked?.burn ?? storedBurnMessage(swap, address),
-          swap: asked?.swap ?? {
-            reference: swap.reference,
-            address,
-            amount: swap.amount,
-            expiresAt: swap.expiresAt,
-            status: swap.status,
-          },
-          address,
-          amount,
-          nowMs: Date.now(),
-        });
-      } catch (err) {
-        refuse(refusalCopy(err, { stage: 'burn', ...limits() }), 'burn', swap);
-        return;
-      }
-
-      setView({ kind: 'working', step: 'burning', amount });
-      let current = swap;
-      try {
-        await onSign(
-          [{ typeUrl: SWAP_BURN_TYPE_URL, value: ixo.token.v1beta1.MsgTransferCredit.fromPartial(fields) }],
-          'Swap vouchers for airtime',
-          {
-            memo: 'Airtime swap',
-            // Only if the simulation fails: a burn of several batches outgrows the fixed fallback.
-            gas: swapBurnGas(fields.tokens.length),
-            // After signing, BEFORE broadcast. If the hash cannot be saved, this throws and nothing is broadcast.
-            onSigned: (txHash) => {
-              const signed = withSignedBurn(current, txHash, Date.now());
-              if (!putSwap(signed)) throw new Error('The swap could not be saved before sending the burn');
-              current = signed;
-            },
-          },
-        );
-        current = withBroadcastBurn(current, Date.now());
-        putSwap(current);
-        track(AnalyticsEvents.AirtimeSwapBurnSent, { amountZar: amount });
-      } catch (err) {
-        const stage = (err as { stage?: unknown } | null)?.stage;
-        // `not_sent`: refused before or at broadcast. `failed_on_chain`: in a block with a failure
-        // code. Either way nothing was burned, and the swap may be burned for again. Anything else
-        // after a signature (`maybe_sent`) is unknown: the swap is only redeemed from here on.
-        if (current.burn === 'none' || stage === 'not_sent' || stage === 'failed_on_chain') {
-          const reopened = withBurnNotMade(latest(swap), Date.now());
-          putSwap(reopened);
-          refuse(canSignBurn(reopened, Date.now()) ? NOT_SENT_COPY : RAN_OUT_COPY, 'burn', reopened);
+    async (swap: StoredSwap, amount: number, asked?: { burn: SwapBurnMessage; swap: Swap }) =>
+      // A payment in flight (burn, then redeem): a failed code download shows the notice, never a reload.
+      withReloadHeld(async () => {
+        if (!address) return;
+        // The one gate. Anything else (a burn already signed, no time left) is never signed here.
+        if (!canSignBurn(swap, Date.now())) {
+          if (swap.burn !== 'none') await redeem(swap);
+          else refuse(RAN_OUT_COPY, 'burn', swap);
           return;
         }
-        track(AnalyticsEvents.AirtimeSwapBurnSent, { amountZar: amount });
-      }
-      await redeem(latest(current));
-    },
+        let fields;
+        try {
+          fields = checkSwapBurn({
+            burn: asked?.burn ?? storedBurnMessage(swap, address),
+            swap: asked?.swap ?? {
+              reference: swap.reference,
+              address,
+              amount: swap.amount,
+              expiresAt: swap.expiresAt,
+              status: swap.status,
+            },
+            address,
+            amount,
+            nowMs: Date.now(),
+          });
+        } catch (err) {
+          refuse(refusalCopy(err, { stage: 'burn', ...limits() }), 'burn', swap);
+          return;
+        }
+
+        setView({ kind: 'working', step: 'burning', amount });
+        let current = swap;
+        try {
+          await onSign(
+            [{ typeUrl: SWAP_BURN_TYPE_URL, value: MsgTransferCredit.fromPartial(fields) }],
+            'Swap vouchers for airtime',
+            {
+              memo: 'Airtime swap',
+              // Only if the simulation fails: a burn of several batches outgrows the fixed fallback.
+              gas: swapBurnGas(fields.tokens.length),
+              // After signing, BEFORE broadcast. If the hash cannot be saved, this throws and nothing is broadcast.
+              onSigned: (txHash) => {
+                const signed = withSignedBurn(current, txHash, Date.now());
+                if (!putSwap(signed)) throw new Error('The swap could not be saved before sending the burn');
+                current = signed;
+              },
+            },
+          );
+          current = withBroadcastBurn(current, Date.now());
+          putSwap(current);
+          track(AnalyticsEvents.AirtimeSwapBurnSent, { amountZar: amount });
+        } catch (err) {
+          const stage = (err as { stage?: unknown } | null)?.stage;
+          // `not_sent`: refused before or at broadcast. `failed_on_chain`: in a block with a failure
+          // code. Either way nothing was burned, and the swap may be burned for again. Anything else
+          // after a signature (`maybe_sent`) is unknown: the swap is only redeemed from here on.
+          if (current.burn === 'none' || stage === 'not_sent' || stage === 'failed_on_chain') {
+            const reopened = withBurnNotMade(latest(swap), Date.now());
+            putSwap(reopened);
+            refuse(canSignBurn(reopened, Date.now()) ? NOT_SENT_COPY : RAN_OUT_COPY, 'burn', reopened);
+            return;
+          }
+          track(AnalyticsEvents.AirtimeSwapBurnSent, { amountZar: amount });
+        }
+        await redeem(latest(current));
+      }),
     [address, latest, limits, onSign, putSwap, redeem, refuse, setView],
   );
 

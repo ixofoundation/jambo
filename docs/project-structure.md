@@ -35,7 +35,6 @@ jambo-passkey-claims/
     loginMethodSelector.tsx  Legacy login method selector
     loginPasskey.tsx         Passkey login flow UI
     loginMnemonic.tsx        Mnemonic login flow UI (legacy)
-    loginSignX.tsx           SignX mobile wallet login UI
     registerPasskey.tsx      Passkey registration flow UI
     dashboard.tsx            Entity dashboard with collections list
     collectionDetail.tsx     Single collection: claims, agent application, submission
@@ -53,7 +52,6 @@ jambo-passkey-claims/
     MatrixPinForm/           PIN entry form (for mnemonic encryption)
     Modal/                   Generic modal overlay
     SecretPhraseStep/        Mnemonic backup step (show + confirm)
-    SignX/                   SignX QR code component
     Toast/                   Toast notifications (react-toastify wrapper)
 
   hooks/
@@ -72,7 +70,6 @@ jambo-passkey-claims/
       login.ts               Passkey login (assertion → server verification)
       register.ts            Passkey registration (create + on-chain)
       signAndBroadcast.ts    Sign and broadcast transactions (passkey signer)
-      signAndBroadcastSignX.ts  Sign and broadcast via SignX
       PasskeyOfflineDirectSigner.ts  Cosmos SDK signer using passkeys
       utils.ts               Authn helper utilities
     sso/
@@ -85,6 +82,19 @@ jambo-passkey-claims/
                              stored swaps, refusal copy (see airtime-swap.md)
     names/
       index.ts               App's IXO Names client (`@ixo/names-client`), see names.md
+    chain/
+      query.ts               Chain reads (ABCI queries) without the SDK query client
+      prefetchSigner.ts      Load the signing code at idle on screens with a signing button
+      sdkNetwork.ts          The SDK's network edges (stubbed by golden.test.ts)
+      sdk-subpaths.d.ts      Types for exact-module SDK imports (one line per subpath)
+      golden.test.ts         Golden bytes for every message, signed tx and query answer
+    matrix/
+      runtime.ts             All matrix-js-sdk / crypto wasm code; loaded only via runtimeLoader
+      runtimeLoader.ts       loadMatrixRuntime(): the one dynamic import of the runtime
+      promiseWithResolvers.ts  Promise.withResolvers for older browsers (first import of the runtime)
+      sdkConstants.ts        SDK enum values for shell code, without importing the SDK
+    chunkRecovery.ts         Retry / reload / message when a code chunk fails to load
+    yomaWorker/edgeCache.ts  CDN caching rules for the Jambo worker proxy
 
   store/
     index.ts                 Redux store configuration with redux-persist
@@ -104,24 +114,25 @@ jambo-passkey-claims/
 
   utils/
     claims.ts                GraphQL queries for collections and claims
+    claimSigner.ts           Claim credential signer (Ed25519Signature2018), golden-tested against Veramo
+    claimSubmission.ts       One claim per submission (pending record, chain check), see claims.md
     did.ts                   DID document creation and verification methods
     encoding.ts              Base64url encode/decode
-    encryption.ts            AES encrypt/decrypt (crypto-js)
+    encryption.ts            AES encrypt/decrypt (crypto-js AES core only)
     entity.ts                Fetch protocol entities from Blocksync
     feegrant.ts              Feegrant check and grant
-    graphql.ts               Generic GraphQL query helper
+    graphql.ts               GraphQL helper (Blocksync reads by GET, POST fallback)
     matrix.ts                Matrix client, login, registration, cross-signing
     persistence.ts           Persist store to local storage
     secp.ts                  Secp256k1 wallet client
     secrets.ts               In-memory secret store (access tokens, etc.)
     secretStorageKeys.ts     Secret storage key helpers
     signingMnemonic.ts       Ed25519 signing mnemonic management
-    signX.tsx                SignX SDK initialization
     storage.ts               Secure web storage wrapper
     timestamp.ts             Delay utility
     transaction.ts           Transaction broadcasting helpers
     url.ts                   Service endpoint resolution and data fetching
-    veramo.ts                Veramo agent, Ed25519 key derivation, VC signing
+    veramo.ts                Ed25519 key derivation for claim signing (no Veramo inside any more)
 
   constants/
     auth.ts                  Auth-related constants
@@ -137,7 +148,14 @@ jambo-passkey-claims/
   styles/
     globals.scss             Global styles
     variables.scss           CSS custom properties (colors, spacing, layout)
+    fonts.css                Self-hosted Nunito (files in public/fonts/nunito-v32/)
+
+  scripts/
+    bundle-sizes.js          `yarn size`: first-load JS/CSS per route after a build
+    build/                   Webpack loader that serves the Matrix crypto wasm without debug sections
 ```
+
+What must stay out of the app shell, and why: [performance.md](performance.md).
 
 ## Provider Hierarchy
 

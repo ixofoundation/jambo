@@ -1,4 +1,4 @@
-import { SignBroadcastError } from 'lib/authHub/signAndBroadcast';
+import { SignBroadcastError } from 'lib/authHub/signBroadcastError';
 import { UnroutableChainError } from 'lib/skip/chainAddresses';
 import { BridgeBuildError, BridgeQuoteError } from 'lib/skip/skipBridge';
 import {

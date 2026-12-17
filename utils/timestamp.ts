@@ -1,4 +1,4 @@
-import { utils } from '@ixo/impactxclient-sdk';
+import { fromTimestamp } from '@ixo/impactxclient-sdk/utils/proto';
 import { Timestamp } from '@ixo/impactxclient-sdk/types/codegen/google/protobuf/timestamp';
 
 /**
@@ -8,7 +8,7 @@ import { Timestamp } from '@ixo/impactxclient-sdk/types/codegen/google/protobuf/
  */
 export function convertTimestampObjectToTimestamp(timestamp: Timestamp): number | undefined {
   try {
-    const date = utils.proto.fromTimestamp(timestamp);
+    const date = fromTimestamp(timestamp);
 
     return date.getTime();
   } catch (error) {

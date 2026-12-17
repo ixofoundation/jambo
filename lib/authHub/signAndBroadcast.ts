@@ -1,13 +1,18 @@
 import { pubkeyType } from '@cosmjs/amino';
 import { DirectSecp256k1HdWallet, encodePubkey, makeAuthInfoBytes } from '@cosmjs/proto-signing';
 import { toBase64, toHex } from '@cosmjs/encoding';
-import { cosmos, createSigningClient, createQueryClient, createRegistry, ixo } from '@ixo/impactxclient-sdk';
+import { TxRaw } from '@ixo/impactxclient-sdk/codegen/cosmos/tx/v1beta1/tx';
+import { TxExtension } from '@ixo/impactxclient-sdk/codegen/ixo/smartaccount/v1beta1/tx';
+import { accountNumberToNumber } from '@ixo/impactxclient-sdk/stargate_client/storeTypes';
+import { createQueryClient, createSigningClient } from 'lib/chain/sdkNetwork';
+import { decodeFeeAllowance } from 'lib/chain/query';
 import { assertIsDeliverTxSuccess, BroadcastTxError, DeliverTxResponse, GasPrice, StdFee } from '@cosmjs/stargate';
 import Long from 'long';
 
 import { CHAIN_RPC_URL } from '@constants/common';
 import { fallbackGas, feeForGas, gasFromSimulation } from './gasFee';
 import { SessionKeySigner } from './sessionSigner';
+import { SignBroadcastError } from './signBroadcastError';
 
 type QueryClient = Awaited<ReturnType<typeof createQueryClient>>;
 
@@ -32,37 +37,11 @@ type SignAndBroadcastParams = {
    * then never leave a broadcast transfer unknown. If it throws, nothing is
    * broadcast.
    */
-  onSigned?: (txHash: string) => void | Promise<void>;
+  /** Called with the hash, and the account sequence the tx was signed with, before broadcast. */
+  onSigned?: (txHash: string, signed?: { sequence: number }) => void | Promise<void>;
 };
 
-/**
- * Where a failed sign-and-broadcast left the money:
- *  - `not_sent`: refused before or at broadcast (signing failed, or CheckTx
- *    rejected it) — nothing moved;
- *  - `failed_on_chain`: included in a block with a non-zero code — nothing moved
- *    (except the network fee);
- *  - `maybe_sent`: accepted for broadcast, but inclusion could not be confirmed
- *    (timeout, RPC error while waiting) — it may still go through.
- * `message` is the underlying error's, so callers that only read it are unaffected.
- */
-export type BroadcastStage = 'not_sent' | 'failed_on_chain' | 'maybe_sent';
-
-export class SignBroadcastError extends Error {
-  readonly stage: BroadcastStage;
-  /** Known once the tx was signed. */
-  readonly txHash: string | null;
-  /** The underlying error (cosmjs / signer). */
-  readonly original: unknown;
-
-  constructor(stage: BroadcastStage, txHash: string | null, original: unknown) {
-    super(original instanceof Error ? original.message : String(original));
-    Object.setPrototypeOf(this, SignBroadcastError.prototype);
-    this.name = 'SignBroadcastError';
-    this.stage = stage;
-    this.txHash = txHash;
-    this.original = original;
-  }
-}
+export { SignBroadcastError, type BroadcastStage } from './signBroadcastError';
 
 /** The Tendermint tx hash: sha256 of the encoded TxRaw, upper-case hex. Web Crypto (browsers, Node ≥ 18). */
 export async function txHashOf(txBytes: Uint8Array): Promise<string> {
@@ -84,12 +63,11 @@ async function findFeegrantGranter(queryClient: QueryClient | null, userAddress:
     const grants = resp?.allowances;
     if (!grants?.length) return undefined;
 
-    const registry = createRegistry();
 
     for (const grant of grants) {
       if (!grant.allowance || !grant.granter) continue;
       try {
-        const decoded = registry.decode(grant.allowance);
+        const decoded = decodeFeeAllowance(grant.allowance);
         const expiration = decoded.expiration || decoded.basic?.expiration;
         if (expiration) {
           const expMs =
@@ -137,8 +115,8 @@ export async function simulateGas(
   const [account] = await signer.getAccounts();
   const pubkey = encodePubkey({ type: pubkeyType.secp256k1, value: toBase64(account.pubkey) });
   const authInfoBytes = makeAuthInfoBytes([{ pubkey, sequence }], [], 0, undefined, undefined);
-  const txBytes = cosmos.tx.v1beta1.TxRaw.encode(
-    cosmos.tx.v1beta1.TxRaw.fromPartial({ bodyBytes: txBodyBytes, authInfoBytes, signatures: [new Uint8Array()] }),
+  const txBytes = TxRaw.encode(
+    TxRaw.fromPartial({ bodyBytes: txBodyBytes, authInfoBytes, signatures: [new Uint8Array()] }),
   ).finish();
   const { gasInfo } = await queryClient.cosmos.tx.v1beta1.simulate({ txBytes });
   if (!gasInfo) throw new Error('Simulation returned no gas info');
@@ -198,7 +176,7 @@ export async function signAndBroadcastWithSessionKey({
     nonCriticalExtensionOptions: [
       {
         typeUrl: '/ixo.smartaccount.v1beta1.TxExtension',
-        value: ixo.smartaccount.v1beta1.TxExtension.encode({
+        value: TxExtension.encode({
           selectedAuthenticators: messages.map(() => sigAuthId),
         }).finish(),
       },
@@ -228,10 +206,19 @@ export async function signAndBroadcastWithSessionKey({
     ]);
     const fee: StdFee = granter ? { ...simulated, granter } : simulated;
 
-    const txRaw = await client.sign(address, [], fee, memo, { accountNumber, sequence, chainId }, txBodyBytes);
-    txBytes = cosmos.tx.v1beta1.TxRaw.encode(txRaw).finish();
+    // cosmjs 0.39 gives the account number as a bigint; the SDK's signer data takes a number
+    // (the SDK converts the same way on its own path, and throws past 2^53 - 1).
+    const txRaw = await client.sign(
+      address,
+      [],
+      fee,
+      memo,
+      { accountNumber: accountNumberToNumber(accountNumber), sequence, chainId },
+      txBodyBytes,
+    );
+    txBytes = TxRaw.encode(txRaw).finish();
     txHash = await txHashOf(txBytes);
-    if (onSigned) await onSigned(txHash);
+    if (onSigned) await onSigned(txHash, { sequence });
   } catch (err) {
     throw new SignBroadcastError('not_sent', txHash, err);
   }

@@ -2,11 +2,10 @@ import { useState, useEffect, useRef, useCallback, HTMLAttributes } from 'react'
 
 import { AuthContext, type OnSignOptions } from '@contexts/auth';
 import authConstants from '@constants/auth';
-import { secureSave, secureLoad, secureReset } from '@utils/storage';
+import { secureSave, secureLoad } from '@utils/storage';
+import { clearSessionLock } from '@utils/sessionLock';
+import { holdReload } from 'lib/chunkRecovery';
 import { secret } from '@utils/secrets';
-import { logoutMatrixClient } from '@utils/matrix';
-import { clearDeckPrefsStorage } from '@utils/deckPrefs';
-import { clearLocalCurrencyStorage } from '@utils/localCurrency';
 import { cleanUrlString } from '@utils/url';
 import { clearReturnTo, saveReturnTo, suppressReturnTo } from '@utils/returnTo';
 import { clearLinkState, clearYref } from '@utils/yomaLink';
@@ -15,7 +14,6 @@ import { buildUserTraits, identify, resetAnalytics, track } from 'lib/analytics/
 import { clearLandingCampaign } from 'lib/analytics/campaign';
 import { AnalyticsEvents } from 'lib/analytics/events';
 import { consumeFreshLogin, markFreshLogin } from 'lib/analytics/session';
-import { signAndBroadcastWithSessionKey } from 'lib/authHub/signAndBroadcast';
 import { logoutViaAuthHub, YOMA_SSO_AVAILABLE, type AuthHubSessionData } from 'lib/authHub/redirect';
 import { isDirectProvider, normalizeAuthProvider, WORKOS_PROVIDER } from 'lib/authHub/provider';
 import { markSwitchAccount } from 'lib/authHub/signInFlow';
@@ -29,8 +27,13 @@ import { setMatrixProfile, clearMatrixProfile } from '@store/slices/matrixProfil
 import { clearAllDrafts } from '@store/slices/claimDraftsSlice';
 import { clearProjects } from '@store/slices/projectsSlice';
 import { clearKycData } from '@store/slices/kycSlice';
-import { clearHubCredentialCache } from '@utils/kyc/hubCredentials';
-import { clearRejectedKycCredentials } from '@utils/approvePayment';
+import {
+  clearAccountCaches,
+  clearAuthSecrets,
+  captureMatrixSession,
+  clearMatrixTokens,
+  runSignOutClears,
+} from 'lib/session/signOutClear';
 
 const SESSION_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours
 const AUTH_VERSION = '2'; // Bump to force clean break from passkey-based accounts
@@ -65,6 +68,7 @@ export function fetchMatrixProfile() {
     console.warn('Matrix profile fetch failed:', err);
   }
 }
+
 
 function isSessionExpired(): boolean {
   const createdAt = secureLoad(authConstants.secretKey.SESSION_CREATED_AT);
@@ -112,22 +116,29 @@ export const AuthProvider = ({ children }: HTMLAttributes<HTMLDivElement>) => {
   }
 
   function clearAuthStorage() {
-    Object.values(authConstants.secretKey).forEach((key) => secureReset(key));
+    clearAuthSecrets();
     // Ending a session here ends it for the youth app too.
     clearCleanupSession();
   }
 
-  function clearAllState() {
+  /**
+   * Everything saved for the session, synchronously: never waits for a code
+   * chunk or the network (lib/session/signOutClear). In-memory caches of modules
+   * that load on demand registered themselves with `onSignOut` when they loaded.
+   */
+  function clearSessionData() {
     clearAuthStorage();
     // Wipe deck prefs for ALL accounts: if the next user's Matrix session fails,
     // the localStorage fallback must not surface the previous user's deck.
-    clearDeckPrefsStorage();
-    clearLocalCurrencyStorage();
-    // Identity claims read from the Auth Hub are held in memory only: drop them
-    // with the session.
-    clearHubCredentialCache();
-    // So are the credentials a verifier refused in this session.
-    clearRejectedKycCredentials();
+    // Same for the local-currency cache.
+    clearAccountCaches();
+    // Identity claims read from the Auth Hub, and the credentials a verifier
+    // refused, are held in memory only: drop them with the session.
+    runSignOutClears();
+  }
+
+  function clearAllState() {
+    clearSessionData();
     // Forget the PostHog person with the session (no-op until analytics is on).
     resetAnalytics();
     setIsLoggedIn(false);
@@ -320,8 +331,12 @@ export const AuthProvider = ({ children }: HTMLAttributes<HTMLDivElement>) => {
 
     const label = labelOverride || getTxLabel(messages);
     setSigningState({ visible: true, label });
+    // A failed code download must never reload the page mid-signature.
+    const releaseReload = holdReload();
 
     try {
+      // Loaded on first use: the signing code is not part of the app shell.
+      const { signAndBroadcastWithSessionKey } = await import('lib/authHub/signAndBroadcast');
       const result = await signAndBroadcastWithSessionKey({
         address: addr,
         messages,
@@ -337,6 +352,8 @@ export const AuthProvider = ({ children }: HTMLAttributes<HTMLDivElement>) => {
     } catch (err) {
       setSigningState({ visible: false, label: '' });
       throw err;
+    } finally {
+      releaseReload();
     }
   }, []);
 
@@ -366,19 +383,39 @@ export const AuthProvider = ({ children }: HTMLAttributes<HTMLDivElement>) => {
     // belong to the account signing out — never to the next login.
     clearLinkState();
     setIsLoggingOut(true);
+    // Sign-out ends in its own navigation; a failed chunk must not reload first.
+    holdReload();
     // Captured while the account is still in Redux (user context) and before
     // clearAllState() resets the PostHog person. The Matrix cleanup below gives
     // the SDK's batch time to flush before the navigation to /auth.
     track(AnalyticsEvents.UserLoggedOut);
 
+    // The Matrix session as saved, for the server-side logout below: its
+    // tokens leave storage now, with everything else.
+    const matrixSession = captureMatrixSession();
+
+    // At once, before anything that needs a code chunk or the network: the
+    // saved secrets, the per-account caches, every in-memory cache and the
+    // Matrix tokens. Nothing of the session survives a tab closed right after
+    // pressing sign-out, or a code chunk that never arrives.
+    clearSessionData();
+    clearMatrixTokens();
+    clearSessionLock();
+
+    // Server-side Matrix logout and the local Matrix databases, with the
+    // captured session. A failure here leaves nothing saved behind.
+    const matrixCleanup = import('@utils/matrix')
+      .then((matrix) => matrix.logoutMatrixClient({ baseUrl: matrixSession.homeServerUrl, session: matrixSession }))
+      .catch((err) => {
+        console.warn('Matrix logout failed (continuing):', err);
+      });
     // Overall safety net: never let matrix cleanup block the redirect for more than 8s.
     // Individual matrix steps already have their own timeouts (logoutMatrixClient), but
     // a misbehaving promise should still not strand the user on this screen.
-    const matrixCleanup = logoutMatrixClient({ baseUrl: secret.baseUrl }).catch((err) => {
-      console.warn('Matrix logout failed (continuing):', err);
-    });
     const safety = new Promise<void>((resolve) => setTimeout(resolve, 8000));
     await Promise.race([matrixCleanup, safety]);
+    // Anything a Matrix step may have written back in the meantime.
+    clearMatrixTokens();
 
     clearAllState();
     try {

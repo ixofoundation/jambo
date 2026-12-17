@@ -4,7 +4,7 @@ import { useRouter } from 'next/router';
 import { useAppSelector } from '@store/hooks';
 import { useAuth } from '@hooks/useAuth';
 import { useVaultGate } from '@hooks/useVaultGate';
-import { loadWhitelistedEntities } from '@utils/projects';
+import { loadWhitelistedEntities, startWhitelistedEntitiesLoad } from '@utils/projects';
 import { ensureEntityProfiles } from '@utils/entityProfiles';
 import {
   activateDeckPrefs,
@@ -19,6 +19,7 @@ import {
   subscribeDeckPrefs,
 } from '@utils/deckPrefs';
 import DeckCard, { DeckCardData, SwipeDir } from '@components/Deck/DeckCard';
+import HeroImg from '@components/Deck/HeroImg';
 import { isCleanupEntity, openCleanup } from '@constants/cleanup';
 import { track } from 'lib/analytics/client';
 import { AnalyticsEvents } from 'lib/analytics/events';
@@ -42,6 +43,24 @@ function readableType(type?: string): string {
 
 /** v2 home: the deck. One decision at a time, on real whitelisted opportunities. */
 const VAULT_ACK_KEY = 'yoma_vault_failed_ack';
+
+// Ask for the whitelist as soon as this screen's code runs, not after the
+// first render: the profiles and images wait on it.
+startWhitelistedEntitiesLoad();
+
+/** Run when the browser is idle (Safari has no requestIdleCallback). */
+function whenIdle(fn: () => void): () => void {
+  const w = window as Window & {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    cancelIdleCallback?: (id: number) => void;
+  };
+  if (w.requestIdleCallback && w.cancelIdleCallback) {
+    const id = w.requestIdleCallback(fn, { timeout: 4000 });
+    return () => w.cancelIdleCallback!(id);
+  }
+  const id = window.setTimeout(fn, 1500);
+  return () => window.clearTimeout(id);
+}
 
 export default function Deck() {
   const router = useRouter();
@@ -125,6 +144,17 @@ export default function Deck() {
   }, [projectIds, profiles, saved, skipped]);
 
   const top = cards[0];
+
+  // Fetch the opportunity page's code at idle, so Apply / tap opens it at once.
+  const topId = top?.id;
+  const prefetched = useRef(false);
+  useEffect(() => {
+    if (!topId || prefetched.current) return;
+    return whenIdle(() => {
+      prefetched.current = true;
+      void router.prefetch(`/entities/${encodeURIComponent(topId)}`).catch(() => undefined);
+    });
+  }, [topId, router]);
 
   // A card brought back from Saved/Passed is decidable again.
   useEffect(() => {
@@ -633,10 +663,8 @@ function DetailSheet({
               />
             </div>
           ) : card.image ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
+            <HeroImg
               src={card.image}
-              alt=''
               style={{
                 width: '100%',
                 height: 190,

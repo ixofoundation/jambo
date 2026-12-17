@@ -1,4 +1,5 @@
 import { IS_JAMBO_WORKER_ENABLED, JAMBO_WORKER_API_BASE } from './config';
+import { FRESH_PARAM } from './edgeCache';
 import type {
   CollectionClaimsResponse,
   CollectionLinksResponse,
@@ -12,8 +13,35 @@ export type WorkerResult<T> =
   | { ok: true; data: T }
   | { ok: false; reason: 'not-found' | 'network' | 'disabled'; status?: number; message?: string };
 
+// The public whitelist/blacklist reads are cached on the CDN for up to 60 s
+// (+10 min stale-while-revalidate, lib/yomaWorker/edgeCache). After a write
+// from this tab (an admin change), read past that copy for as long as it can
+// be stale, so the admin sees their own change at once.
+const EDGE_STALE_WINDOW_MS = (60 + 600 + 60) * 1000;
+let bypassEdgeCacheUntil = 0;
+
+/** Path for a CDN-cached public read: adds the bypass marker after a write. */
+function publicReadPath(path: string): string {
+  return Date.now() < bypassEdgeCacheUntil ? `${path}?${FRESH_PARAM}=1` : path;
+}
+
+/**
+ * A public, CDN-cacheable read. Sent without cookies: the proxy never caches a
+ * request that carries a cookie (or any identity header). If that is refused
+ * (401/403, e.g. a preview deployment behind Vercel Authentication, which
+ * needs its cookie), it is asked once more with cookies, uncached, as before.
+ */
+async function publicRead<T>(path: string): Promise<WorkerResult<T>> {
+  const target = publicReadPath(path);
+  const res = await safeFetch<T>(target, { credentials: 'omit' });
+  if (!res.ok && (res.status === 401 || res.status === 403)) return safeFetch<T>(target);
+  return res;
+}
+
 async function safeFetch<T>(path: string, init?: RequestInit): Promise<WorkerResult<T>> {
   if (!IS_JAMBO_WORKER_ENABLED) return { ok: false, reason: 'disabled' };
+  // Any write (even one that fails) may have changed what the cached reads show.
+  if (init?.method && init.method !== 'GET') bypassEdgeCacheUntil = Date.now() + EDGE_STALE_WINDOW_MS;
   try {
     const res = await fetch(`${JAMBO_WORKER_API_BASE}${path}`, init);
     const text = await res.text();
@@ -61,7 +89,7 @@ export async function checkIsAdmin(accessToken: string | null | undefined): Prom
 
 /** Public read of the entity whitelist (the DIDs allowed to appear in the app). */
 export function listWhitelistedEntities(): Promise<WorkerResult<{ entities: string[] }>> {
-  return safeFetch<{ entities: string[] }>('/v1/entities');
+  return publicRead<{ entities: string[] }>('/v1/entities');
 }
 
 /**
@@ -94,9 +122,7 @@ export function removeWhitelistedEntity(
 export function getCollectionBlacklist(
   entityDid: string,
 ): Promise<WorkerResult<{ entityDid: string; blacklist: string[] }>> {
-  return safeFetch<{ entityDid: string; blacklist: string[] }>(
-    `/v1/collections/${encodeURIComponent(entityDid)}`,
-  );
+  return publicRead<{ entityDid: string; blacklist: string[] }>(`/v1/collections/${encodeURIComponent(entityDid)}`);
 }
 
 /** Blacklists a claim collection for an entity. Admin-only (matrix access token). */

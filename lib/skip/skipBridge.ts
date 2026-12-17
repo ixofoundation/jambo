@@ -1,4 +1,4 @@
-import { ibc } from '@ixo/impactxclient-sdk';
+import { MsgTransfer } from '@ixo/impactxclient-sdk/codegen/ibc/applications/transfer/v1/tx';
 
 import { INJECTIVE_USDC_DENOM } from '@constants/usdc';
 import { IXO_CHAIN_ID, OFFRAMP_DESTINATION, SKIP_API_URL } from '@constants/yellowcard';
@@ -150,7 +150,7 @@ export function toTrxMsg(m: WireCosmosMsg): TrxMsg {
   const v = m.msg ? (JSON.parse(m.msg) as Record<string, any>) : {};
   if (typeUrl.endsWith('MsgTransfer')) {
     const th = (v.timeout_height ?? v.timeoutHeight) as Record<string, any> | undefined;
-    const value = ibc.applications.transfer.v1.MsgTransfer.fromPartial({
+    const value = MsgTransfer.fromPartial({
       sourcePort: v.source_port ?? v.sourcePort ?? 'transfer',
       sourceChannel: v.source_channel ?? v.sourceChannel,
       token: v.token,

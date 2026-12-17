@@ -1,9 +1,8 @@
 import { createElement } from 'react';
-import ReactDOMServer from 'react-dom/server';
 import { ElementFactory, Question, Serializer, SvgRegistry } from 'survey-core';
 import { ReactQuestionFactory, SurveyQuestionElementBase } from 'survey-react-ui';
 
-import MapIcon from './MapIcon';
+import { MAP_ICON_SVG } from './mapIconSvg';
 import HereMap from './HereMapClient';
 import type { ClickedCell, Feature, FeatureCollection } from './HereMapClient';
 import { CellPrecision, getFormattedCellDimensions } from './grid.service';
@@ -256,8 +255,7 @@ export class QuestionMapGridSelectorModel extends Question {
   true,
 );
 
-const svg = ReactDOMServer.renderToString(<MapIcon />);
-SvgRegistry.registerIconFromSvg(CUSTOM_TYPE, svg);
+SvgRegistry.registerIconFromSvg(CUSTOM_TYPE, MAP_ICON_SVG);
 
 // `registerCustomQuestion` was added in survey-core 2.x — guard so 1.9.x still works.
 const factory = ElementFactory.Instance as any;

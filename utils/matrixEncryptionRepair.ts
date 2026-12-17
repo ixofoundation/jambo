@@ -1,128 +1,19 @@
 // cspell:ignore megolm falsey decryptable
 import type { MatrixClient, SecretStorageAccountDataEvents } from 'matrix-js-sdk';
-import { deriveRecoveryKeyFromPassphrase } from 'matrix-js-sdk/lib/crypto-api/key-passphrase';
+import { loadMatrixRuntime } from 'lib/matrix/runtimeLoader';
+import { withReloadHeld } from 'lib/chunkRecovery';
 
-import {
-  generatePasswordFromMnemonic,
-  generateRecoveryPhraseFromMnemonic,
-  getAuthId,
-} from '@utils/matrix';
+import { generatePasswordFromMnemonic, generateRecoveryPhraseFromMnemonic, getAuthId } from '@utils/matrix';
 import { setSecurityPhrase, storePrivateKey } from '@utils/secretStorageKeys';
 
-export interface MatrixEncryptionState {
-  ready: boolean;
-  crossSigningReady: boolean;
-  secretStorageReady: boolean;
-  keyBackupVersion: string | null;
-}
-
-export interface PhaseDiagnostic {
-  phase: string;
-  step?: string;
-  error: string;
-  name?: string;
-  stack?: string;
-}
-
-export interface MatrixEncryptionDiagnostics {
-  stage?: 'login' | 'reattach' | 'recovery';
-  timestamp: string;
-  userId: string | null;
-  deviceId: string | null;
-  stateBefore: MatrixEncryptionState | null;
-  stateAfter: MatrixEncryptionState;
-  phaseErrors: PhaseDiagnostic[];
-  /** Where each required secret is stored in 4S relative to the default key. */
-  secretPlacement?: string[];
-}
-
-/** Error thrown when encryption setup is left incomplete. Carries the per-phase
- *  failures and surrounding state so the UI can render a detailed report. */
-export class MatrixEncryptionError extends Error {
-  diagnostics: MatrixEncryptionDiagnostics;
-
-  constructor(message: string, diagnostics: MatrixEncryptionDiagnostics) {
-    super(message);
-    this.name = 'MatrixEncryptionError';
-    this.diagnostics = diagnostics;
-  }
-}
-
-/** Normalize any thrown value into a `PhaseDiagnostic`. */
-function toPhaseDiagnostic(phase: string, step: string | undefined, err: unknown): PhaseDiagnostic {
-  if (err instanceof Error) {
-    return { phase, step, error: err.message, name: err.name, stack: err.stack };
-  }
-  return { phase, step, error: typeof err === 'string' ? err : JSON.stringify(err) };
-}
-
-/** Render a human-readable multi-line diagnostics report from any caught error.
- *  Produces the full per-phase breakdown for a `MatrixEncryptionError`, and
- *  degrades gracefully (stage + timestamp + message + stack) for any other error. */
-export function formatEncryptionDiagnostics(
-  err: unknown,
-  extra?: { stage?: MatrixEncryptionDiagnostics['stage'] },
-): string {
-  const lines: string[] = [];
-  const fmtState = (s: MatrixEncryptionState | null): string =>
-    s
-      ? `crossSigning=${s.crossSigningReady} secretStorage=${s.secretStorageReady} keyBackup=${s.keyBackupVersion ?? 'none'}`
-      : 'unknown';
-
-  if (err instanceof MatrixEncryptionError) {
-    const d = err.diagnostics;
-    lines.push(`Stage: ${extra?.stage ?? d.stage ?? 'unknown'}`);
-    lines.push(`Time: ${d.timestamp}`);
-    lines.push(`User: ${d.userId ?? 'unknown'}`);
-    lines.push(`Device: ${d.deviceId ?? 'unknown'}`);
-    lines.push(`State before: ${fmtState(d.stateBefore)}`);
-    lines.push(`State after: ${fmtState(d.stateAfter)}`);
-    if (d.secretPlacement?.length) {
-      lines.push('');
-      lines.push('Secret storage placement:');
-      d.secretPlacement.forEach((p) => lines.push(`  ${p}`));
-    }
-    lines.push('');
-    lines.push(`Summary: ${err.message}`);
-    if (d.phaseErrors.length) {
-      lines.push('');
-      lines.push(`Phase errors (${d.phaseErrors.length}):`);
-      d.phaseErrors.forEach((p, i) => {
-        const where = p.step ? `${p.phase} › ${p.step}` : p.phase;
-        lines.push(`  ${i + 1}. [${where}] ${p.name ? p.name + ': ' : ''}${p.error}`);
-        if (p.stack) {
-          p.stack
-            .split('\n')
-            .slice(0, 6)
-            .forEach((sl) => lines.push(`       ${sl.trim()}`));
-        }
-      });
-    } else {
-      lines.push('');
-      lines.push('No individual phase threw — bootstrap calls succeeded but the');
-      lines.push('final readiness check still reported incomplete encryption.');
-    }
-    return lines.join('\n');
-  }
-
-  // Generic error (login failure, mnemonic fetch failure, recovery cancelled, etc.)
-  lines.push(`Stage: ${extra?.stage ?? 'unknown'}`);
-  lines.push(`Time: ${new Date().toISOString()}`);
-  if (err instanceof Error) {
-    lines.push(`Error: ${err.name}: ${err.message}`);
-    if (err.stack) {
-      lines.push('');
-      lines.push('Stack:');
-      err.stack
-        .split('\n')
-        .slice(0, 10)
-        .forEach((sl) => lines.push(`  ${sl.trim()}`));
-    }
-  } else {
-    lines.push(`Error: ${typeof err === 'string' ? err : JSON.stringify(err)}`);
-  }
-  return lines.join('\n');
-}
+export * from './matrixEncryptionDiagnostics';
+import {
+  MatrixEncryptionError,
+  toPhaseDiagnostic,
+  type MatrixEncryptionDiagnostics,
+  type MatrixEncryptionState,
+  type PhaseDiagnostic,
+} from './matrixEncryptionDiagnostics';
 
 export async function isMatrixEncryptionReady(mxClient: MatrixClient): Promise<MatrixEncryptionState> {
   const crypto = mxClient.getCrypto();
@@ -165,6 +56,7 @@ async function primeExistingSecretStorageKey(mxClient: MatrixClient, securityPhr
   if (!pass?.salt || !pass?.iterations) return;
 
   try {
+    const { deriveRecoveryKeyFromPassphrase } = await loadMatrixRuntime();
     const keyBytes = await deriveRecoveryKeyFromPassphrase(securityPhrase, pass.salt, pass.iterations, pass.bits);
     storePrivateKey(defaultKeyId, keyBytes);
   } catch (err) {
@@ -206,7 +98,11 @@ async function waitForActiveKeyBackup(
 type SecretName = keyof SecretStorageAccountDataEvents;
 
 async function getRequiredSecretNames(mxClient: MatrixClient): Promise<SecretName[]> {
-  const names: SecretName[] = ['m.cross_signing.master', 'm.cross_signing.user_signing', 'm.cross_signing.self_signing'];
+  const names: SecretName[] = [
+    'm.cross_signing.master',
+    'm.cross_signing.user_signing',
+    'm.cross_signing.self_signing',
+  ];
   const backupActive = await mxClient.getCrypto()?.getActiveSessionBackupVersion();
   if (backupActive) names.push('m.megolm_backup.v1');
   return names;
@@ -228,7 +124,11 @@ async function ensureSecretsUnderDefaultKey(mxClient: MatrixClient, phaseErrors:
   const ss = mxClient.secretStorage;
   const defaultKeyId = await ss.getDefaultKeyId();
   if (!defaultKeyId) {
-    phaseErrors.push({ phase: 'secret-storage', step: 'ensureUnderDefaultKey', error: 'no default secret-storage key set' });
+    phaseErrors.push({
+      phase: 'secret-storage',
+      step: 'ensureUnderDefaultKey',
+      error: 'no default secret-storage key set',
+    });
     return;
   }
 
@@ -239,7 +139,11 @@ async function ensureSecretsUnderDefaultKey(mxClient: MatrixClient, phaseErrors:
 
       const plaintext = await ss.get(name);
       if (!plaintext) {
-        phaseErrors.push({ phase: 'secret-storage', step: `migrate/${String(name)}`, error: 'secret not retrievable to migrate under default key' });
+        phaseErrors.push({
+          phase: 'secret-storage',
+          step: `migrate/${String(name)}`,
+          error: 'secret not retrievable to migrate under default key',
+        });
         continue;
       }
       // No keys arg → encrypts and stores under the default key.
@@ -262,7 +166,11 @@ async function collectSecretPlacement(mxClient: MatrixClient): Promise<string[]>
       const record = (await ss.isStored(name)) || {};
       const keyIds = Object.keys(record);
       const underDefault = !!defaultKeyId && defaultKeyId in record;
-      lines.push(`${String(name)}: ${keyIds.length ? keyIds.join(',') : 'not stored'}${underDefault ? '' : ' [NOT under default]'}`);
+      lines.push(
+        `${String(name)}: ${keyIds.length ? keyIds.join(',') : 'not stored'}${
+          underDefault ? '' : ' [NOT under default]'
+        }`,
+      );
     }
     return lines;
   } catch (err) {
@@ -283,6 +191,12 @@ async function collectSecretPlacement(mxClient: MatrixClient): Promise<string[]>
  *   any keys that were already backed up.
  */
 export async function repairMatrixEncryption(mxClient: MatrixClient, mnemonic: string): Promise<void> {
+  // Encryption setup / PIN recovery writes keys to the server in several steps: a failed code
+  // chunk must not reload the page in the middle of it (the chunk message is shown instead).
+  return withReloadHeld(() => repairMatrixEncryptionNow(mxClient, mnemonic));
+}
+
+async function repairMatrixEncryptionNow(mxClient: MatrixClient, mnemonic: string): Promise<void> {
   const crypto = mxClient.getCrypto();
   if (!crypto) throw new Error('Crypto API unavailable');
 
@@ -425,7 +339,9 @@ export async function repairMatrixEncryption(mxClient: MatrixClient, mnemonic: s
   const after = await isMatrixEncryptionReady(mxClient);
   if (!after.ready) {
     throw new MatrixEncryptionError(
-      `Matrix encryption setup incomplete: crossSigning=${after.crossSigningReady} secretStorage=${after.secretStorageReady} keyBackup=${after.keyBackupVersion ?? 'none'}`,
+      `Matrix encryption setup incomplete: crossSigning=${after.crossSigningReady} secretStorage=${
+        after.secretStorageReady
+      } keyBackup=${after.keyBackupVersion ?? 'none'}`,
       {
         timestamp: new Date().toISOString(),
         userId: mxClient.getUserId(),
