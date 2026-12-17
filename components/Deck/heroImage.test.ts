@@ -37,6 +37,9 @@ describe('hero image optimiser', () => {
     expect(o!.srcSet).toContain(`&w=1080&q=75 1080w`);
     expect(isOptimisable(`https://ipfs.gateway.ixo.world/ipfs/${CID}`)).toBe(true);
     expect(isOptimisable(`https://cellnode-pandora.ixo.earth/public/${CID}`)).toBe(true);
+    // Matrix media: no file extension, so an SVG there is refused by the optimiser and HeroImg loads the original.
+    expect(isOptimisable('https://mx.ixo.earth/_matrix/media/v3/download/mx.ixo.earth/abc')).toBe(true);
+    expect(isOptimisable('https://testmx.ixo.earth/_matrix/media/v3/download/testmx.ixo.earth/abc')).toBe(true);
   });
 
   it('keeps the original URL for everything else', () => {
