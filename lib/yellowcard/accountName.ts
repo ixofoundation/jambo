@@ -23,8 +23,10 @@
 
 const MIN_LENGTH = 2;
 const MAX_LENGTH = 50;
-const LETTER_OR_DIGIT_START = /^[\p{L}\p{N}]/u;
-const LETTER_OR_DIGIT_END = /[\p{L}\p{N}]$/u;
+/** ONE character (code point) that is a letter or a digit, any script. Applied to the first and
+ *  last character on their own, not as an end-anchored class over the whole name: some V8
+ *  versions (seen in workerd 1.20260710) never match a last character outside the BMP that way. */
+const LETTER_OR_DIGIT = /^[\p{L}\p{N}]$/u;
 
 /** Whitespace and Unicode-form only: never changes which letters the user typed. */
 export function normalizeAccountName(raw: string): string {
@@ -36,10 +38,10 @@ export type AccountNameProblem = 'too_short' | 'too_long' | 'edge' | 'repeated';
 /** First problem with an ALREADY NORMALISED name, or null. */
 export function accountNameProblem(normalized: string): AccountNameProblem | null {
   // Code points, not UTF-16 units: an emoji or astral letter counts once.
-  const length = Array.from(normalized).length;
-  if (length < MIN_LENGTH) return 'too_short';
-  if (length > MAX_LENGTH) return 'too_long';
-  if (!LETTER_OR_DIGIT_START.test(normalized) || !LETTER_OR_DIGIT_END.test(normalized)) return 'edge';
+  const chars = Array.from(normalized);
+  if (chars.length < MIN_LENGTH) return 'too_short';
+  if (chars.length > MAX_LENGTH) return 'too_long';
+  if (!LETTER_OR_DIGIT.test(chars[0]) || !LETTER_OR_DIGIT.test(chars[chars.length - 1])) return 'edge';
   if (normalized.includes('..') || normalized.includes('--')) return 'repeated';
   return null;
 }

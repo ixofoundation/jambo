@@ -36,6 +36,8 @@ describe('accountNameProblem', () => {
     'AB',
     'A'.repeat(50),
     '2Pac Shakur 7',
+    '王𠮷',
+    '𝐀𝐁',
   ];
   it.each(pass)('accepts %j', (name) => {
     expect(accountNameProblem(name)).toBeNull();
@@ -49,6 +51,7 @@ describe('accountNameProblem', () => {
     ['A'.repeat(51), 'too_long'],
     ['Smith Jr.', 'edge'],
     ['-Thandi', 'edge'],
+    ['Thandi 😀', 'edge'],
     ['Thandi..Mokoena', 'repeated'],
     ['Thandi--Mokoena', 'repeated'],
   ];
