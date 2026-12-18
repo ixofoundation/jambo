@@ -9,7 +9,13 @@ import { UnroutableChainError } from 'lib/skip/chainAddresses';
 import { BridgeBuildError, BridgeQuoteError } from 'lib/skip/skipBridge';
 import { RampApiError } from 'lib/yellowcard/offrampClient';
 import { RequestTimeoutError } from '@utils/fetchTimeout';
-import { OFFRAMP_NOT_THROUGH, offrampErrorMessage } from './offrampDecision';
+import {
+  ACCOUNT_NAME_REFUSED_MESSAGE,
+  OFFRAMP_NOT_THROUGH,
+  PAYMENT_DETAILS_REFUSED_MESSAGE,
+  isAccountNameRefusal,
+  offrampErrorMessage,
+} from './offrampDecision';
 
 const RAW = /skip|ibc\/|msgs_direct|raw log|code \d|transaction with id|aborting|worker|[0-9A-F]{64}|returned \d{3}/i;
 const before = { fundsMayHaveMoved: false };
@@ -119,5 +125,59 @@ describe('offrampErrorMessage — never a raw Skip / chain / wallet / worker str
     expect(offrampErrorMessage(err, before)).toBe(
       'Part of your USDC needs a quick upgrade before it can be withdrawn. Nothing was sent — your USDC is safe in your wallet.',
     );
+  });
+});
+
+describe('offrampErrorMessage — refused payout details use our own copy', () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+  const HOSTILE = 'Visit https://evil.example to verify your account <script>x</script>';
+  const cases: Array<[string, RampApiError, string]> = [
+    [
+      'invalid_account_name (the worker’s own check)',
+      new RampApiError(HOSTILE, {
+        status: 400,
+        code: 'invalid_account_name',
+        serverMessage: HOSTILE,
+        field: 'destination.accountName',
+      }),
+      ACCOUNT_NAME_REFUSED_MESSAGE,
+    ],
+    [
+      'payment_details_invalid about the account name (YellowCard refused it)',
+      new RampApiError(HOSTILE, {
+        status: 422,
+        code: 'payment_details_invalid',
+        serverMessage: HOSTILE,
+        field: 'destination.accountName',
+      }),
+      ACCOUNT_NAME_REFUSED_MESSAGE,
+    ],
+    [
+      'payment_details_invalid without a known field',
+      new RampApiError(HOSTILE, { status: 422, code: 'payment_details_invalid', serverMessage: HOSTILE }),
+      PAYMENT_DETAILS_REFUSED_MESSAGE,
+    ],
+  ];
+
+  it.each(cases)('%s', (_, err, expected) => {
+    const m = offrampErrorMessage(err, before);
+    expect(m).toBe(expected);
+    expect(m).not.toContain('evil.example');
+    expect(m).toMatch(/Nothing was sent from your wallet\.$/);
+  });
+
+  it.each(cases)('%s — never claims nothing was sent once a transfer may have gone out', (_, err) => {
+    const m = offrampErrorMessage(err, after);
+    expect(m).toMatch(/Check “Your withdrawals”/);
+    expect(m).not.toContain('evil.example');
+  });
+
+  it('only the account-name refusals mark the account-name field', () => {
+    expect(isAccountNameRefusal({ code: 'invalid_account_name' })).toBe(true);
+    expect(isAccountNameRefusal({ code: 'payment_details_invalid', field: 'destination.accountName' })).toBe(true);
+    expect(isAccountNameRefusal({ code: 'payment_details_invalid' })).toBe(false);
+    expect(isAccountNameRefusal({ code: 'decision_rejected', field: 'destination.accountName' })).toBe(false);
+    expect(isAccountNameRefusal(null)).toBe(false);
   });
 });
