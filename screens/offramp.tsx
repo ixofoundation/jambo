@@ -43,9 +43,11 @@ import {
 import {
   OFFRAMP_DEPOSIT_UNCONFIRMED,
   OFFRAMP_TRANSFER_CHECKING,
+  isAccountNameRefusal,
   offrampDecisionView,
   offrampErrorMessage,
 } from 'lib/yellowcard/offrampDecision';
+import { accountNameError, isValidAccountName, normalizeAccountName } from 'lib/yellowcard/accountName';
 import { ALL_COUNTRY_OPTIONS, countryOptions } from '@utils/countries';
 import { type KycPrefill, loadKycPrefill, waitForKycCredentialSource } from '@utils/kycPrefill';
 import { noteKycCredentialRejected, selectKycCredentialJwt } from '@utils/approvePayment';
@@ -401,7 +403,11 @@ export default function OfframpScreen() {
       setPayoutMethod(savedProfile.payoutMethod);
     }
     if (savedProfile.accountNumber) setAccountNumber((cur) => cur || savedProfile.accountNumber || '');
-    if (savedProfile.accountName) setAccountName((cur) => cur || savedProfile.accountName || '');
+    // Normalised on refill. A saved name that breaks the rule is kept: it shows its inline
+    // message and Withdraw stays disabled until the user fixes it.
+    if (savedProfile.accountName) {
+      setAccountName((cur) => cur || normalizeAccountName(savedProfile.accountName || ''));
+    }
     if (savedProfile.networkId) setPendingBankId(savedProfile.networkId);
     if (savedProfile.bvn) setKycBvn((cur) => cur || savedProfile.bvn || '');
     // Contact / identity — only when KYC didn't provide (and lock) them.
@@ -776,6 +782,14 @@ export default function OfframpScreen() {
   // mobile number (digits only; the `+` is added at submit), min 8 digits.
   const accountDigits = accountNumber.replace(/\D/g, '');
   const accountNumberValid = isMomo ? accountDigits.length >= 8 : accountNumber.trim().length > 0;
+  // The account name is checked and sent normalised (whitespace and Unicode form only), so a
+  // space still being typed at the end is never an error (lib/yellowcard/accountName).
+  const accountNameClean = normalizeAccountName(accountName);
+  const accountNameProblemText = accountNameError(accountNameClean);
+  const accountNameValid = isValidAccountName(accountNameClean);
+  // The worker (its own check) or YellowCard refused the name of the last create: the field is
+  // marked until the user edits it (the banner below says what to change).
+  const accountNameRefused = isAccountNameRefusal(offramp.errorDetails);
 
   // Identity verification is only needed when the WORKER says so: the quote's
   // early hint, or — authoritatively — a `kyc_required` rejection of the last
@@ -878,7 +892,7 @@ export default function OfframpScreen() {
     !belowMin &&
     !aboveMax &&
     accountNumberValid &&
-    !!accountName &&
+    accountNameValid &&
     nameValid &&
     emailValid &&
     phoneValid &&
@@ -921,7 +935,7 @@ export default function OfframpScreen() {
       networkId,
       bankName: selectedBankName,
       accountNumber,
-      accountName,
+      accountName: accountNameClean,
       name: prefill?.name ? undefined : kycName,
       phone: prefill?.phone ? undefined : kycPhone,
       email: prefill?.email ? undefined : kycEmail,
@@ -940,7 +954,7 @@ export default function OfframpScreen() {
     networkId,
     selectedBankName,
     accountNumber,
-    accountName,
+    accountNameClean,
     prefill,
     kycName,
     kycPhone,
@@ -1009,7 +1023,7 @@ export default function OfframpScreen() {
             additionalIdNumber: isNG ? kycBvn : '',
           },
           destination: {
-            accountName,
+            accountName: accountNameClean,
             // Momo: the destination is the mobile number in international format
             // (+countrycode…); bank: the account number as entered.
             accountNumber: isMomo ? `+${accountDigits}` : accountNumber.trim(),
@@ -1051,7 +1065,7 @@ export default function OfframpScreen() {
       kycIdType,
       kycIdNumber,
       kycBvn,
-      accountName,
+      accountNameClean,
       accountNumber,
       accountDigits,
       isMomo,
@@ -1450,10 +1464,22 @@ export default function OfframpScreen() {
                                 {isMomo ? 'Recipient name' : 'Account holder name'}
                               </label>
                               <input
-                                className={styles.input}
+                                className={`${styles.input}${
+                                  accountNameRefused || (accountNameClean && accountNameProblemText)
+                                    ? ` ${styles.inputError}`
+                                    : ''
+                                }`}
                                 value={accountName}
-                                onChange={(e) => setAccountName(e.currentTarget.value)}
+                                // Raw while typing, so spaces can be typed; normalised on blur.
+                                onChange={(e) => {
+                                  setAccountName(e.currentTarget.value);
+                                  if (accountNameRefused) clearOfframpError();
+                                }}
+                                onBlur={() => setAccountName((cur) => normalizeAccountName(cur))}
                               />
+                              {accountNameClean && accountNameProblemText && (
+                                <span className={styles.errorText}>{accountNameProblemText}</span>
+                              )}
                             </div>
                           </div>
 

@@ -99,6 +99,28 @@ export function isRampKycCredentialFailureCode(code: unknown): code is RampKycCr
   return typeof code === 'string' && (RAMP_KYC_CREDENTIAL_FAILURE_CODES as readonly string[]).includes(code);
 }
 
+/** `code` on a create 400 when the worker's own account-name check failed
+ *  (yellowcard-worker `src/lib/account-name.ts`, the same rule as
+ *  lib/yellowcard/accountName). Comes with `field: 'destination.accountName'`.
+ *  Refused before anything is signed or sent. */
+export const OFFRAMP_INVALID_ACCOUNT_NAME_CODE = 'invalid_account_name';
+
+/** `code` on a create 422 when YellowCard itself refused the payout details.
+ *  `field` says which one when the worker knows (`destination.accountName`);
+ *  the body's `detail` is for support only and is never read here. Refused
+ *  before anything is signed or sent. */
+export const OFFRAMP_PAYMENT_DETAILS_INVALID_CODE = 'payment_details_invalid';
+
+/** The only `field` values taken from a worker error body; anything else is dropped. */
+export const RAMP_ERROR_FIELDS = ['destination.accountName'] as const;
+export type RampErrorField = (typeof RAMP_ERROR_FIELDS)[number];
+
+function parseErrorField(value: unknown): RampErrorField | undefined {
+  return typeof value === 'string' && (RAMP_ERROR_FIELDS as readonly string[]).includes(value)
+    ? (value as RampErrorField)
+    : undefined;
+}
+
 /** One rule behind a `decision_rejected` refusal: the rubric's rule code
  *  (`OFF-101-COUNTRY`, `OFF-102-AMOUNT`, `OFF-FREQ-DAY`, …) and its human
  *  sentence. */
@@ -132,6 +154,10 @@ export interface RampApiErrorDetails {
    *  a cross-origin response only shows it when the worker lists it in
    *  `Access-Control-Expose-Headers` — which is why the body copy wins. */
   retryAfterSec?: number;
+  /** The request field the refusal is about (`invalid_account_name`,
+   *  `payment_details_invalid`). Only allow-listed values (`RAMP_ERROR_FIELDS`)
+   *  are kept; anything else from the server is undefined. */
+  field?: RampErrorField;
 }
 
 /**
@@ -147,6 +173,7 @@ export class RampApiError extends Error implements RampApiErrorDetails {
   readonly reasons?: RampDecisionReason[];
   readonly receiptCid?: string | null;
   readonly retryAfterSec?: number;
+  readonly field?: RampErrorField;
 
   constructor(message: string, details: RampApiErrorDetails) {
     super(message);
@@ -159,6 +186,7 @@ export class RampApiError extends Error implements RampApiErrorDetails {
     this.reasons = details.reasons;
     this.receiptCid = details.receiptCid;
     this.retryAfterSec = details.retryAfterSec;
+    this.field = details.field;
   }
 }
 
@@ -173,6 +201,7 @@ export function rampApiErrorDetails(err: unknown): RampApiErrorDetails | null {
     reasons: err.reasons,
     receiptCid: err.receiptCid,
     retryAfterSec: err.retryAfterSec,
+    field: err.field,
   };
 }
 
@@ -232,6 +261,7 @@ function toRampApiError(path: string, res: Response, json: any): RampApiError {
       typeof json?.retryAfterSec === 'number' && Number.isFinite(json.retryAfterSec) && json.retryAfterSec >= 0
         ? json.retryAfterSec
         : parseRetryAfter(res.headers.get('Retry-After')),
+    field: parseErrorField(json?.field),
   });
 }
 

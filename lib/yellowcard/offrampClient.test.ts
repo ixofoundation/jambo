@@ -1,0 +1,76 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RampApiError, createOfframp, rampApiErrorDetails } from './offrampClient';
+
+const BODY = {
+  cryptoAmount: 10,
+  currency: 'ZAR',
+  channelType: 'bank',
+  customer: { name: 'Thandi Mokoena', country: 'ZA' },
+  destination: {
+    accountName: 'Smith Jr.',
+    accountNumber: '123',
+    accountType: 'bank' as const,
+    networkId: 'n1',
+    country: 'ZA',
+  },
+};
+
+async function createError(status: number, json: unknown): Promise<RampApiError> {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response(JSON.stringify(json), { status })),
+  );
+  const err = await createOfframp(BODY, 'bearer').then(
+    () => null,
+    (e: unknown) => e,
+  );
+  expect(err).toBeInstanceOf(RampApiError);
+  return err as RampApiError;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('worker error `field` — allow-listed', () => {
+  it('keeps destination.accountName on invalid_account_name (400)', async () => {
+    const err = await createError(400, {
+      error: 'Bad Request',
+      code: 'invalid_account_name',
+      message: 'destination.accountName is invalid',
+      field: 'destination.accountName',
+      status: 400,
+    });
+    expect(err.code).toBe('invalid_account_name');
+    expect(err.field).toBe('destination.accountName');
+    expect(rampApiErrorDetails(err)?.field).toBe('destination.accountName');
+  });
+
+  it('keeps destination.accountName on payment_details_invalid (422) and never carries `detail`', async () => {
+    const err = await createError(422, {
+      error: 'Payment details invalid',
+      code: 'payment_details_invalid',
+      message: 'The account name was refused',
+      field: 'destination.accountName',
+      detail: 'YC: destination accountName must match the required pattern',
+      status: 422,
+    });
+    expect(err.code).toBe('payment_details_invalid');
+    expect(err.field).toBe('destination.accountName');
+    expect(JSON.stringify(rampApiErrorDetails(err))).not.toContain('required pattern');
+  });
+
+  it.each([['customer.name'], ['__proto__'], [42], [null], [{ path: 'destination.accountName' }]])(
+    'drops any other field value (%j)',
+    async (field) => {
+      const err = await createError(422, { code: 'payment_details_invalid', message: 'x', field });
+      expect(err.field).toBeUndefined();
+      expect(rampApiErrorDetails(err)?.field).toBeUndefined();
+    },
+  );
+
+  it('is undefined when the body has no field', async () => {
+    const err = await createError(403, { code: 'kyc_required', message: 'Please verify your identity first.' });
+    expect(err.field).toBeUndefined();
+  });
+});
