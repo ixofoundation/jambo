@@ -3,6 +3,8 @@ import { UnroutableChainError } from 'lib/skip/chainAddresses';
 import { BridgeBuildError, BridgeQuoteError } from 'lib/skip/skipBridge';
 import {
   type RampApiErrorDetails,
+  OFFRAMP_INVALID_ACCOUNT_NAME_CODE,
+  OFFRAMP_PAYMENT_DETAILS_INVALID_CODE,
   RAMP_KYC_CREDENTIAL_FAILURE_CODES,
   RAMP_KYC_REQUIRED_CODE,
   RampApiError,
@@ -74,6 +76,27 @@ export const OFFRAMP_TRANSFER_CHECKING =
 /** `409 deposit_already_recorded` (yellowcard-worker fix round, 30 Oct 2026). */
 export const OFFRAMP_DEPOSIT_RECORDED_ELSEWHERE =
   'We’ve already recorded a transfer for this withdrawal. Check “Your withdrawals” before trying again.';
+
+/** `invalid_account_name` (the worker's own check, lib/yellowcard/accountName's rule), or
+ *  `payment_details_invalid` about `destination.accountName` (YellowCard refused the name).
+ *  Both are refused before anything is signed. The worker's `message` / `detail` are never
+ *  shown for these: the copy lives here. */
+export const ACCOUNT_NAME_REFUSED_MESSAGE =
+  'The name on the account wasn’t accepted. Use only letters, numbers, single spaces, dots or hyphens, with no dot at the end, then try again. Nothing was sent from your wallet.';
+
+/** `payment_details_invalid` without a field we know: YellowCard refused the payout details. */
+export const PAYMENT_DETAILS_REFUSED_MESSAGE =
+  'Some of your payout details weren’t accepted. Check the account name and number, then try again. Nothing was sent from your wallet.';
+
+/** The create error is about the account name (the worker's check or YellowCard's), so the
+ *  Withdraw screen marks that field. */
+export function isAccountNameRefusal(details: Pick<RampApiErrorDetails, 'code' | 'field'> | null | undefined): boolean {
+  if (!details) return false;
+  return (
+    details.code === OFFRAMP_INVALID_ACCOUNT_NAME_CODE ||
+    (details.code === OFFRAMP_PAYMENT_DETAILS_INVALID_CODE && details.field === 'destination.accountName')
+  );
+}
 
 /** Worker codes whose own `message` is shown (they are written for customers); every other
  *  worker sentence is replaced by our copy and logged. */
@@ -220,6 +243,12 @@ export function offrampErrorMessage(err: unknown, opts: { fundsMayHaveMoved: boo
   if (err instanceof BridgeQuoteError) return QUOTE_FAILED_MESSAGE;
   if (err instanceof RampApiError) {
     if (err.code === OFFRAMP_USDC_UPGRADE_REQUIRED_CODE) return USDC_UPGRADE_REQUIRED_MESSAGE;
+    // The worker sends these from the create call, before anything is signed. Their copy says
+    // nothing was sent, so it is never used once a transfer may have gone out.
+    if (!opts.fundsMayHaveMoved) {
+      if (isAccountNameRefusal(err)) return ACCOUNT_NAME_REFUSED_MESSAGE;
+      if (err.code === OFFRAMP_PAYMENT_DETAILS_INVALID_CODE) return PAYMENT_DETAILS_REFUSED_MESSAGE;
+    }
     const view = offrampDecisionView(rampApiErrorDetails(err));
     if (view) return view.kind === 'rejected' ? view.message ?? view.reasons.join(' ') : view.message;
     if (err.serverMessage && err.code && TRUSTED_SERVER_MESSAGE_CODES.includes(err.code)) return err.serverMessage;
