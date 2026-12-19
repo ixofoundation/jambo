@@ -111,6 +111,36 @@ export const OFFRAMP_INVALID_ACCOUNT_NAME_CODE = 'invalid_account_name';
  *  before anything is signed or sent. */
 export const OFFRAMP_PAYMENT_DETAILS_INVALID_CODE = 'payment_details_invalid';
 
+/** `code` on a create 409 (with `retryAfterSec` and `Retry-After`) when an earlier
+ *  create for this same withdrawal (same account, amount and day) was cut off and is
+ *  still being finished or checked by the worker. The same request works after the
+ *  wait. Refused before anything is signed or sent. */
+export const OFFRAMP_CREATE_IN_PROGRESS_CODE = 'create_in_progress';
+
+/** `code` on a create 409 when an earlier create for this exact withdrawal could not
+ *  be confirmed: an old record (the same request cannot succeed that day), or an
+ *  attempt still unresolved after 10 minutes (clears by itself). A slightly different
+ *  amount works at once. Refused before anything is signed or sent. */
+export const OFFRAMP_CREATE_BLOCKED_CODE = 'create_blocked';
+
+/**
+ * The create call failed without a worker answer being read (the request or its response was
+ * cut off: offline, connection reset, a body that never finished), so it is not known whether
+ * the worker got as far as creating it. Thrown by hooks/useOfframp in place of the transport
+ * error (kept as `transportError`). Nothing was signed: the bridge only starts after a create
+ * answer.
+ */
+export class OfframpCreateConnectionLostError extends Error {
+  readonly transportError: unknown;
+
+  constructor(transportError: unknown) {
+    super('The off-ramp create call was cut off before the worker answered');
+    Object.setPrototypeOf(this, OfframpCreateConnectionLostError.prototype);
+    this.name = 'OfframpCreateConnectionLostError';
+    this.transportError = transportError;
+  }
+}
+
 /** The only `field` values taken from a worker error body; anything else is dropped. */
 export const RAMP_ERROR_FIELDS = ['destination.accountName'] as const;
 export type RampErrorField = (typeof RAMP_ERROR_FIELDS)[number];
@@ -135,7 +165,8 @@ export interface RampApiErrorDetails {
   /** HTTP status of the response. */
   status: number;
   /** Worker `code`, e.g. 'kyc_required' | 'expired' | 'name_mismatch' |
-   *  'decision_rejected' | 'decision_pending' | 'decision_in_review' | … */
+   *  'decision_rejected' | 'decision_pending' | 'decision_in_review' |
+   *  'create_in_progress' | 'create_blocked' | … */
   code?: string;
   /** The body's own human sentence (`message`, else `error`), when it carried
    *  one — undefined for a body that wasn't JSON (e.g. an edge error page), so
@@ -148,9 +179,9 @@ export interface RampApiErrorDetails {
    *  one (null for a refusal the worker made locally, before the engine). */
   receiptCid?: string | null;
   /** Seconds to wait before retrying, in this order: the body's own
-   *  `retryAfterSec` (the 503 `decision_pending` / `decision_in_review`
-   *  bodies) when it is a finite non-negative number, else the `Retry-After`
-   *  header, else undefined. The header may not be exposed to the browser —
+   *  `retryAfterSec` (the 503 `decision_pending` / `decision_in_review` and
+   *  409 `create_in_progress` bodies) when it is a finite non-negative
+   *  number, else the `Retry-After` header, else undefined. The header may not be exposed to the browser —
    *  a cross-origin response only shows it when the worker lists it in
    *  `Access-Control-Expose-Headers` — which is why the body copy wins. */
   retryAfterSec?: number;

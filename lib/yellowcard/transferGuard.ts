@@ -38,6 +38,36 @@ export function resendBlock(row: OfframpTransaction, nowMs: number): ResendBlock
 }
 
 /**
+ * Why a NEW withdrawal (hooks/useOfframp `withdraw`) must not be bridged right after its create
+ * answered, or null when it may. A defensive check before signing: the worker only answers a
+ * create with a row it just created (or a payment no client has seen), always `created`, so
+ * normally this is null. It is checked under the per-id lock and blocks when:
+ *  - `locked`: another send or registration on this device holds that id's lock;
+ *  - `signed_here`: this device has a transfer signed for it that the worker has not recorded;
+ *  - `recorded`: a row known for it has `skip_tx_hash`;
+ *  - `moved_on`: a row known for it has `skip_status`, or any status other than `created`.
+ * `rows`: the create answer (which carries `status` but no `skip_tx_hash` / `skip_status` today)
+ * and the list row for that id, when there is one.
+ */
+export type FundingBlock = 'locked' | 'signed_here' | 'recorded' | 'moved_on';
+
+export function fundingBlock(params: {
+  rows: ReadonlyArray<{ status: string; skip_tx_hash?: string | null; skip_status?: string | null } | undefined>;
+  signedHere: boolean;
+  /** Held by someone else (the caller's own lock does not count). */
+  locked: boolean;
+}): FundingBlock | null {
+  if (params.locked) return 'locked';
+  if (params.signedHere) return 'signed_here';
+  for (const row of params.rows) {
+    if (!row) continue;
+    if (row.skip_tx_hash) return 'recorded';
+    if (row.status !== 'created' || row.skip_status) return 'moved_on';
+  }
+  return null;
+}
+
+/**
  * What the chain says about a transfer this browser signed (`signedAt`: ms since epoch):
  *  - `success`: in a block with code 0 — the money moved; never send again, register this hash;
  *  - `failed`: in a block with a failure code — nothing moved (except the fee); may be sent again;

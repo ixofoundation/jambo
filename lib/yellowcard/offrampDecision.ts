@@ -3,8 +3,11 @@ import { UnroutableChainError } from 'lib/skip/chainAddresses';
 import { BridgeBuildError, BridgeQuoteError } from 'lib/skip/skipBridge';
 import {
   type RampApiErrorDetails,
+  OFFRAMP_CREATE_BLOCKED_CODE,
+  OFFRAMP_CREATE_IN_PROGRESS_CODE,
   OFFRAMP_INVALID_ACCOUNT_NAME_CODE,
   OFFRAMP_PAYMENT_DETAILS_INVALID_CODE,
+  OfframpCreateConnectionLostError,
   RAMP_KYC_CREDENTIAL_FAILURE_CODES,
   RAMP_KYC_REQUIRED_CODE,
   RampApiError,
@@ -25,6 +28,17 @@ import { RequestTimeoutError } from '@utils/fetchTimeout';
  *                              resumes the same decision.
  *   503 `decision_in_review` — with a compliance reviewer; `Retry-After: 300`.
  *                              Not a problem on the user's side.
+ *
+ * The create call can also be refused because an earlier attempt at the SAME
+ * withdrawal (same account, amount and day) was cut off on the way back:
+ *
+ *   409 `create_in_progress` — the worker is still finishing or checking that
+ *                              attempt; `retryAfterSec` / `Retry-After`. The
+ *                              same request works after the wait. Shown like
+ *                              `decision_pending` (a wait, then "Try again").
+ *   409 `create_blocked`     — that attempt could not be confirmed (an old
+ *                              record: not today; still unresolved after 10
+ *                              minutes: later). A plain error.
  *
  * `kyc_required` / `name_mismatch` (and the other credential codes) keep their
  * own notices in components/Ramp/KycRequiredCard.
@@ -88,6 +102,25 @@ export const ACCOUNT_NAME_REFUSED_MESSAGE =
 export const PAYMENT_DETAILS_REFUSED_MESSAGE =
   'Some of your payout details weren’t accepted. Check the account name and number, then try again. Nothing was sent from your wallet.';
 
+/** `create_blocked`: an earlier attempt at this exact withdrawal could not be confirmed (an old
+ *  record, blocked for its day; or an attempt still unresolved after 10 minutes, which clears by
+ *  itself). Refused before anything is signed. The worker's `message` is never shown: the copy
+ *  lives here. */
+export const CREATE_BLOCKED_MESSAGE =
+  'We couldn’t confirm an earlier attempt for this exact withdrawal. Change the amount slightly, or try again later. Nothing was sent from your wallet.';
+
+/** The create call itself was cut off before the worker answered (`OfframpCreateConnectionLostError`).
+ *  Nothing was signed; trying the same withdrawal again is safe (an earlier attempt still being
+ *  finished answers `create_in_progress`). */
+export const OFFRAMP_CREATE_CONNECTION_LOST =
+  'We lost the connection while starting your withdrawal. Nothing was sent from your wallet. Try again in a moment.';
+
+/** The defensive check before signing a new withdrawal blocked it (transferGuard `fundingBlock`:
+ *  "Complete" is sending it right now, this device signed one, or it is not `created`): nothing
+ *  new is signed. */
+export const OFFRAMP_ALREADY_UNDER_WAY =
+  'This withdrawal is already under way. Check “Your withdrawals” before trying again.';
+
 /** The create error is about the account name (the worker's check or YellowCard's), so the
  *  Withdraw screen marks that field. */
 export function isAccountNameRefusal(details: Pick<RampApiErrorDetails, 'code' | 'field'> | null | undefined): boolean {
@@ -96,6 +129,13 @@ export function isAccountNameRefusal(details: Pick<RampApiErrorDetails, 'code' |
     details.code === OFFRAMP_INVALID_ACCOUNT_NAME_CODE ||
     (details.code === OFFRAMP_PAYMENT_DETAILS_INVALID_CODE && details.field === 'destination.accountName')
   );
+}
+
+/** The create call was refused because of an earlier attempt at the same withdrawal
+ *  (`create_in_progress` / `create_blocked`): that attempt may have created a withdrawal the
+ *  app never saw, so the list is read again. */
+export function isEarlierAttemptRefusal(details: Pick<RampApiErrorDetails, 'code'> | null | undefined): boolean {
+  return details?.code === OFFRAMP_CREATE_IN_PROGRESS_CODE || details?.code === OFFRAMP_CREATE_BLOCKED_CODE;
 }
 
 /** Worker codes whose own `message` is shown (they are written for customers); every other
@@ -107,6 +147,9 @@ const TRUSTED_SERVER_MESSAGE_CODES: readonly string[] = [RAMP_KYC_REQUIRED_CODE,
  *  or may not be exposed to the browser (CORS). */
 export const DECISION_PENDING_RETRY_SEC = 10;
 export const DECISION_IN_REVIEW_RETRY_SEC = 300;
+/** Same kind of last fallback for `create_in_progress`. The worker always sends `retryAfterSec`
+ *  in that body (1–60 s); this is its maximum, used only if a body ever arrives without it. */
+export const CREATE_IN_PROGRESS_RETRY_SEC = 60;
 
 const REJECTED_TITLE = 'We can’t send this withdrawal';
 const REJECTED_FALLBACK = 'This withdrawal wasn’t approved.';
@@ -115,6 +158,10 @@ const REJECTED_NOTE = 'Nothing was sent from your wallet.';
 const PENDING_TITLE = 'Please try again in a moment';
 const PENDING_MESSAGE =
   'We couldn’t get this withdrawal approved just now. Nothing was sent from your wallet — try again in a moment with the same details.';
+
+const CREATE_IN_PROGRESS_TITLE = 'Still finishing your last attempt';
+const CREATE_IN_PROGRESS_MESSAGE =
+  'Your last attempt for this withdrawal is still being finished. Try again in a moment with the same details. Nothing was sent from your wallet.';
 
 const REVIEW_TITLE = 'Your withdrawal is being reviewed';
 const REVIEW_MESSAGE =
@@ -191,6 +238,15 @@ export function offrampDecisionView(details: RampApiErrorDetails | null | undefi
         message: PENDING_MESSAGE,
         retryAfterSec: details.retryAfterSec ?? DECISION_PENDING_RETRY_SEC,
       };
+    // Only the create call answers this, before anything is signed (a worker error after the
+    // signature never reaches here: hooks/useOfframp's registerDeposit keeps those to itself).
+    case OFFRAMP_CREATE_IN_PROGRESS_CODE:
+      return {
+        kind: 'pending',
+        title: CREATE_IN_PROGRESS_TITLE,
+        message: CREATE_IN_PROGRESS_MESSAGE,
+        retryAfterSec: details.retryAfterSec ?? CREATE_IN_PROGRESS_RETRY_SEC,
+      };
     case OFFRAMP_DECISION_IN_REVIEW_CODE:
       return {
         kind: 'review',
@@ -239,6 +295,11 @@ export function offrampErrorMessage(err: unknown, opts: { fundsMayHaveMoved: boo
     if (INSUFFICIENT_RE.test(err.message)) return INSUFFICIENT_FUNDS_MESSAGE;
     return err.stage === 'failed_on_chain' ? OFFRAMP_NOT_THROUGH : WORKER_BEFORE_SEND;
   }
+  // Only the create call is wrapped this way (hooks/useOfframp); the quote, the route and the
+  // other calls before signing keep the plain network line below.
+  if (err instanceof OfframpCreateConnectionLostError) {
+    return opts.fundsMayHaveMoved ? NETWORK_AFTER_SEND : OFFRAMP_CREATE_CONNECTION_LOST;
+  }
   if (err instanceof UnroutableChainError || err instanceof BridgeBuildError) return ROUTE_UNAVAILABLE_MESSAGE;
   if (err instanceof BridgeQuoteError) return QUOTE_FAILED_MESSAGE;
   if (err instanceof RampApiError) {
@@ -248,6 +309,11 @@ export function offrampErrorMessage(err: unknown, opts: { fundsMayHaveMoved: boo
     if (!opts.fundsMayHaveMoved) {
       if (isAccountNameRefusal(err)) return ACCOUNT_NAME_REFUSED_MESSAGE;
       if (err.code === OFFRAMP_PAYMENT_DETAILS_INVALID_CODE) return PAYMENT_DETAILS_REFUSED_MESSAGE;
+      if (err.code === OFFRAMP_CREATE_BLOCKED_CODE) return CREATE_BLOCKED_MESSAGE;
+    } else if (isEarlierAttemptRefusal(err)) {
+      // Same rule for the earlier-attempt refusals (the `create_in_progress` view's copy says
+      // nothing was sent too), and their worker `message` is never shown.
+      return WORKER_AFTER_SEND;
     }
     const view = offrampDecisionView(rampApiErrorDetails(err));
     if (view) return view.kind === 'rejected' ? view.message ?? view.reasons.join(' ') : view.message;
