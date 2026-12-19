@@ -12,7 +12,7 @@ type OfframpDecisionNoticeProps = {
   view: OfframpDecisionView;
   /** Seconds left before a retry is worth it (`Retry-After`); 0 = now. */
   retryWaitSec?: number;
-  /** Sends the same withdrawal again (pending / in review only). */
+  /** Sends the same withdrawal again (pending, incl. `create_in_progress`, / in review only). */
   onRetry?: () => void;
   /** E.g. while the form no longer validates. */
   retryDisabled?: boolean;
@@ -21,14 +21,15 @@ type OfframpDecisionNoticeProps = {
 };
 
 /**
- * The decision rail's answer when a withdrawal wasn't approved
- * (lib/yellowcard/offrampDecision). A refusal reads as one; "try again in a
- * moment" and "being reviewed" are calm next steps, deliberately not styled as
- * errors — nothing was sent in any of the three.
+ * The decision rail's answer when a withdrawal wasn't approved, or the worker's
+ * "still finishing your last attempt" (`create_in_progress`, shown as a pending
+ * view) (lib/yellowcard/offrampDecision). A refusal reads as one; "try again in
+ * a moment", "still finishing your last attempt" and "being reviewed" are calm
+ * next steps, deliberately not styled as errors — nothing was sent in any of them.
  *
  * Pending and in-review take the Withdraw button's place (like the identity
  * card): their own button sends the same withdrawal again, which resumes the
- * same decision. Never retried automatically.
+ * same decision or the earlier attempt. Never retried automatically.
  */
 export default function OfframpDecisionNotice({
   view,

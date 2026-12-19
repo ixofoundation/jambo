@@ -7,13 +7,23 @@ vi.mock('@ixo/impactxclient-sdk', () => ({
 import { SignBroadcastError } from 'lib/authHub/signBroadcastError';
 import { UnroutableChainError } from 'lib/skip/chainAddresses';
 import { BridgeBuildError, BridgeQuoteError } from 'lib/skip/skipBridge';
-import { RampApiError } from 'lib/yellowcard/offrampClient';
+import {
+  OFFRAMP_CREATE_BLOCKED_CODE,
+  OFFRAMP_CREATE_IN_PROGRESS_CODE,
+  OfframpCreateConnectionLostError,
+  RampApiError,
+  rampApiErrorDetails,
+} from 'lib/yellowcard/offrampClient';
 import { RequestTimeoutError } from '@utils/fetchTimeout';
 import {
   ACCOUNT_NAME_REFUSED_MESSAGE,
+  CREATE_BLOCKED_MESSAGE,
+  CREATE_IN_PROGRESS_RETRY_SEC,
+  OFFRAMP_CREATE_CONNECTION_LOST,
   OFFRAMP_NOT_THROUGH,
   PAYMENT_DETAILS_REFUSED_MESSAGE,
   isAccountNameRefusal,
+  offrampDecisionView,
   offrampErrorMessage,
 } from './offrampDecision';
 
@@ -179,5 +189,98 @@ describe('offrampErrorMessage — refused payout details use our own copy', () =
     expect(isAccountNameRefusal({ code: 'payment_details_invalid' })).toBe(false);
     expect(isAccountNameRefusal({ code: 'decision_rejected', field: 'destination.accountName' })).toBe(false);
     expect(isAccountNameRefusal(null)).toBe(false);
+  });
+});
+
+describe('earlier-attempt refusals of the create call (409 create_in_progress / create_blocked)', () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+  const HOSTILE = 'Visit https://evil.example to verify your account <script>x</script>';
+  const IN_PROGRESS_TITLE = 'Still finishing your last attempt';
+  const IN_PROGRESS_MESSAGE =
+    'Your last attempt for this withdrawal is still being finished. Try again in a moment with the same details. Nothing was sent from your wallet.';
+
+  const inProgress = (retryAfterSec?: number) =>
+    new RampApiError(HOSTILE, {
+      status: 409,
+      code: OFFRAMP_CREATE_IN_PROGRESS_CODE,
+      serverMessage: HOSTILE,
+      ...(retryAfterSec !== undefined ? { retryAfterSec } : {}),
+    });
+  const blocked = () =>
+    new RampApiError(HOSTILE, { status: 409, code: OFFRAMP_CREATE_BLOCKED_CODE, serverMessage: HOSTILE });
+
+  it('create_in_progress is a wait with “Try again”, like decision_pending, with our own copy', () => {
+    expect(offrampDecisionView(rampApiErrorDetails(inProgress(20)))).toEqual({
+      kind: 'pending',
+      title: IN_PROGRESS_TITLE,
+      message: IN_PROGRESS_MESSAGE,
+      retryAfterSec: 20,
+    });
+  });
+
+  it('create_in_progress without a wait falls back to its own', () => {
+    expect(offrampDecisionView(rampApiErrorDetails(inProgress()))).toMatchObject({
+      kind: 'pending',
+      retryAfterSec: CREATE_IN_PROGRESS_RETRY_SEC,
+    });
+  });
+
+  it('create_blocked is no wait: a plain error', () => {
+    expect(offrampDecisionView(rampApiErrorDetails(blocked()))).toBeNull();
+    expect(offrampErrorMessage(blocked(), before)).toBe(CREATE_BLOCKED_MESSAGE);
+    expect(CREATE_BLOCKED_MESSAGE).toBe(
+      'We couldn’t confirm an earlier attempt for this exact withdrawal. Change the amount slightly, or try again later. Nothing was sent from your wallet.',
+    );
+  });
+
+  it('create_in_progress as a plain line is the view’s message', () => {
+    expect(offrampErrorMessage(inProgress(20), before)).toBe(IN_PROGRESS_MESSAGE);
+  });
+
+  it.each([
+    ['create_in_progress', inProgress(20)],
+    ['create_blocked', blocked()],
+  ])('%s never shows the worker’s message', (_, err) => {
+    for (const opts of [before, after]) {
+      const m = offrampErrorMessage(err, opts);
+      expect(m).not.toContain('evil.example');
+      expect(m).not.toMatch(RAW);
+    }
+    const view = offrampDecisionView(rampApiErrorDetails(err));
+    expect(JSON.stringify(view)).not.toContain('evil.example');
+  });
+
+  it.each([
+    ['create_in_progress', inProgress(20)],
+    ['create_blocked', blocked()],
+  ])('%s never claims nothing was sent once a transfer may have gone out', (_, err) => {
+    const m = offrampErrorMessage(err, after);
+    expect(m).not.toMatch(/nothing was sent/i);
+    expect(m).toMatch(/Check “Your withdrawals”/);
+  });
+});
+
+describe('the create call cut off before the worker answered', () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+  it('has its own line: nothing sent, try again in a moment', () => {
+    const m = offrampErrorMessage(new OfframpCreateConnectionLostError(new TypeError('Load failed')), before);
+    expect(m).toBe(OFFRAMP_CREATE_CONNECTION_LOST);
+    expect(m).toBe(
+      'We lost the connection while starting your withdrawal. Nothing was sent from your wallet. Try again in a moment.',
+    );
+  });
+
+  it('any other network failure before signing (quote, route) keeps the plain line', () => {
+    const m = offrampErrorMessage(new TypeError('Failed to fetch'), before);
+    expect(m).toMatch(/couldn’t reach the withdrawal service/);
+    expect(m).not.toBe(OFFRAMP_CREATE_CONNECTION_LOST);
+  });
+
+  it('never claims nothing was sent once a transfer may have gone out', () => {
+    const m = offrampErrorMessage(new OfframpCreateConnectionLostError(new TypeError('Load failed')), after);
+    expect(m).not.toMatch(/nothing was sent/i);
+    expect(m).toMatch(/Check “Your withdrawals”/);
   });
 });

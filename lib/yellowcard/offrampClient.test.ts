@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { RampApiError, createOfframp, rampApiErrorDetails } from './offrampClient';
+import {
+  OFFRAMP_CREATE_BLOCKED_CODE,
+  OFFRAMP_CREATE_IN_PROGRESS_CODE,
+  RampApiError,
+  createOfframp,
+  rampApiErrorDetails,
+} from './offrampClient';
 
 const BODY = {
   cryptoAmount: 10,
@@ -15,10 +21,10 @@ const BODY = {
   },
 };
 
-async function createError(status: number, json: unknown): Promise<RampApiError> {
+async function createError(status: number, json: unknown, headers?: Record<string, string>): Promise<RampApiError> {
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () => new Response(JSON.stringify(json), { status })),
+    vi.fn(async () => new Response(JSON.stringify(json), { status, headers })),
   );
   const err = await createOfframp(BODY, 'bearer').then(
     () => null,
@@ -72,5 +78,46 @@ describe('worker error `field` — allow-listed', () => {
   it('is undefined when the body has no field', async () => {
     const err = await createError(403, { code: 'kyc_required', message: 'Please verify your identity first.' });
     expect(err.field).toBeUndefined();
+  });
+});
+
+describe('409 create_in_progress / create_blocked', () => {
+  it('reads the code and the body’s retryAfterSec (it wins over the header)', async () => {
+    const err = await createError(
+      409,
+      {
+        error: 'Create in progress',
+        code: OFFRAMP_CREATE_IN_PROGRESS_CODE,
+        message: 'An earlier attempt is still being finished.',
+        retryAfterSec: 20,
+        status: 409,
+      },
+      { 'Retry-After': '45' },
+    );
+    expect(err.status).toBe(409);
+    expect(err.code).toBe('create_in_progress');
+    expect(err.retryAfterSec).toBe(20);
+    expect(rampApiErrorDetails(err)?.retryAfterSec).toBe(20);
+  });
+
+  it('falls back to the Retry-After header when the body has no retryAfterSec', async () => {
+    const err = await createError(
+      409,
+      { error: 'Create in progress', code: OFFRAMP_CREATE_IN_PROGRESS_CODE, message: 'x', status: 409 },
+      { 'Retry-After': '15' },
+    );
+    expect(err.code).toBe('create_in_progress');
+    expect(err.retryAfterSec).toBe(15);
+  });
+
+  it('reads create_blocked, with no wait', async () => {
+    const err = await createError(409, {
+      error: 'Create blocked',
+      code: OFFRAMP_CREATE_BLOCKED_CODE,
+      message: 'x',
+      status: 409,
+    });
+    expect(err.code).toBe('create_blocked');
+    expect(err.retryAfterSec).toBeUndefined();
   });
 });

@@ -252,8 +252,8 @@ export default function OfframpScreen() {
   const [quote, setQuote] = useState<QuoteResult | null>(null);
   const [quoting, setQuoting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  // When a `decision_pending` / `decision_in_review` answer says a retry is
-  // worth it (its Retry-After), and a clock to count down to it. Null = no wait.
+  // When a `decision_pending` / `decision_in_review` / `create_in_progress` answer says a
+  // retry is worth it (its Retry-After), and a clock to count down to it. Null = no wait.
   const [decisionRetryAt, setDecisionRetryAt] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [expandedTxId, setExpandedTxId] = useState<string | null>(null);
@@ -845,11 +845,12 @@ export default function OfframpScreen() {
   // and once a late-loading credential turns up, there's nothing left to say.
   const createErrorShownByKycCard = kycBlocked && !lastAttemptSentCredential;
 
-  // The decision rail's answer to the last create (lib/yellowcard/offrampDecision):
-  // a refusal shows below the form; "try again in a moment" / "being reviewed"
-  // take the Withdraw button's place with their own retry. None of them means
-  // anything was sent, and the form keeps every value — retrying the same
-  // withdrawal resumes the same decision.
+  // The decision rail's answer to the last create, or the worker's "your last attempt is still
+  // being finished" (`create_in_progress`) (lib/yellowcard/offrampDecision): a refusal shows
+  // below the form; "try again in a moment" / "being reviewed" / "still finishing your last
+  // attempt" take the Withdraw button's place with their own retry. None of them means anything
+  // was sent, and the form keeps every value — retrying the same withdrawal resumes the same
+  // decision, or picks up the earlier attempt.
   const decision = offrampDecisionView(offramp.errorDetails);
   const decisionWait = decision && decision.kind !== 'rejected' ? decision : null;
   // An identity card that takes the button's place wins; the "checking" line doesn't.
@@ -1642,9 +1643,11 @@ export default function OfframpScreen() {
                           )}
 
                           {/* The decision rail couldn't approve it yet ("try again in a
-                          moment" / "being reviewed"): a calm notice with its own retry
-                          takes the button's place. Its retry sends the same withdrawal
-                          (the form still holds it), which resumes the same decision. */}
+                          moment" / "being reviewed"), or the worker is still finishing an
+                          earlier attempt at this withdrawal ("still finishing your last
+                          attempt"): a calm notice with its own retry takes the button's
+                          place. Its retry sends the same withdrawal (the form still holds
+                          it), which resumes the same decision or the earlier attempt. */}
                           {showDecisionWait && decisionWait && (
                             <OfframpDecisionNotice
                               view={decisionWait}
@@ -1699,9 +1702,9 @@ export default function OfframpScreen() {
 
                     {/* A `kyc_required` rejection is shown by the card above, not as an
                       error; a rejected credential gets its own friendly line; a
-                      decision-rail refusal gets its own notice (pending / in review
-                      show above, in the button's place). Any other failure keeps the
-                      plain error. */}
+                      decision-rail refusal gets its own notice (pending / in review /
+                      create in progress show above, in the button's place). Any other
+                      failure keeps the plain error. */}
                     {formError ? (
                       <div className={styles.alertError}>{formError}</div>
                     ) : decision?.kind === 'rejected' ? (
