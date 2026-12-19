@@ -345,6 +345,7 @@ export const AuthProvider = ({ children }: HTMLAttributes<HTMLDivElement>) => {
         memo: options?.memo,
         gas: options?.gas,
         onSigned: options?.onSigned,
+        timeoutHeight: options?.timeoutHeight,
       });
 
       setSigningState({ visible: false, label: '' });

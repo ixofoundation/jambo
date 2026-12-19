@@ -284,3 +284,23 @@ describe('the create call cut off before the worker answered', () => {
     expect(m).toMatch(/Check “Your withdrawals”/);
   });
 });
+
+describe('offrampErrorMessage: the funding permit (nothing was signed)', () => {
+  it('a refused permit gives Jambo’s copy for its code, even after the signing step began', async () => {
+    const { FundingRefusedError } = await import('lib/yellowcard/fundingPermit');
+    const err = new FundingRefusedError({ kind: 'refused', status: 409, code: 'funding_unclear' });
+    expect(offrampErrorMessage(err, { fundsMayHaveMoved: true })).toMatch(/may already have been sent/);
+  });
+
+  it('a tx refused for its timeout height says it took too long and nothing was sent', async () => {
+    const { SignBroadcastError } = await import('lib/authHub/signBroadcastError');
+    const err = new SignBroadcastError(
+      'not_sent',
+      null,
+      new Error('block height: 2, timeout height: 1: tx timeout height'),
+    );
+    expect(offrampErrorMessage(err, { fundsMayHaveMoved: true })).toBe(
+      'That took a little too long, so nothing was sent. Your USDC is still in your wallet. Please try again.',
+    );
+  });
+});

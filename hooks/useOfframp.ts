@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { prefetchSigner } from 'lib/chain/prefetchSigner';
 import { withReloadHeld } from 'lib/chunkRecovery';
 
+import { DefaultChainNetwork } from '@constants/common';
 import { INJECTIVE_USDC_DENOM } from '@constants/usdc';
 import { OFFRAMP_DESTINATION } from '@constants/yellowcard';
 import { useAuth } from '@hooks/useAuth';
@@ -23,7 +24,28 @@ import {
   withDeposit,
   withoutDeposit,
 } from 'lib/yellowcard/pendingDeposit';
-import { fundingBlock, judgeTransfer, resendBlock, waitForTransfer } from 'lib/yellowcard/transferGuard';
+import {
+  type ResendBlock,
+  fundingBlock,
+  judgeTransfer,
+  resendBlock,
+  waitForTransfer,
+} from 'lib/yellowcard/transferGuard';
+import {
+  FUNDING_ALREADY_FUNDED_MESSAGE,
+  FUNDING_CANNOT_FINISH_MESSAGE,
+  FUNDING_CLOSED_MESSAGE,
+  FUNDING_MOVED_ON_MESSAGE,
+  FUNDING_UNCLEAR_MESSAGE,
+  type FundingRefusal,
+  FundingRefusedError,
+  TIMEOUT_HEIGHT_CODE,
+  WITHDRAW_MEMO,
+  fundingRefusalView,
+  isTimeoutHeightRefusal,
+  newFundingHolder,
+  permitDecision,
+} from 'lib/yellowcard/fundingPermit';
 import { displayToBase } from '@utils/denomAmount';
 import { lookupIxoTx } from '@utils/ixoTxLookup';
 import { getWalletBalances } from '@utils/usdcBalance';
@@ -46,6 +68,8 @@ import {
   notifyDeposit,
   quoteOfframp,
   rampApiErrorDetails,
+  requestFundingPermit,
+  type FundingAnswer,
 } from 'lib/yellowcard/offrampClient';
 import {
   OFFRAMP_ALREADY_UNDER_WAY,
@@ -53,6 +77,7 @@ import {
   OFFRAMP_DEPOSIT_UNCONFIRMED,
   OFFRAMP_NOT_THROUGH,
   isEarlierAttemptRefusal,
+  isNetworkFailure,
   offrampDecisionView,
   offrampErrorMessage,
 } from 'lib/yellowcard/offrampDecision';
@@ -108,6 +133,29 @@ class InsufficientUsdcError extends Error {
     this.name = 'InsufficientUsdcError';
   }
 }
+
+/** What the history shows under one withdrawal after "Complete" (or the first send) was refused
+ *  or stopped: Jambo's own line, whether trying again is the next step, and from when (ms since
+ *  epoch; null = now). Nothing was signed whenever one is set. */
+export interface FundingNotice {
+  message: string;
+  retry: boolean;
+  retryAt: number | null;
+}
+
+/** The line for a local "Complete" refusal (transferGuard `resendBlock`): nothing was sent. */
+const RESEND_BLOCK_NOTICE: Record<ResendBlock, string> = {
+  recorded: FUNDING_ALREADY_FUNDED_MESSAGE,
+  unclear: FUNDING_UNCLEAR_MESSAGE,
+  moved_on: FUNDING_MOVED_ON_MESSAGE,
+  expiring: FUNDING_CLOSED_MESSAGE,
+  no_address: FUNDING_CANNOT_FINISH_MESSAGE,
+};
+
+/** Added to the form's line when the FIRST send of a new withdrawal was stopped before signing
+ *  and trying again is the next step: the withdrawal exists, so "Withdraw" again would start a
+ *  second one; its "Complete" finishes this one. */
+export const FUNDING_FINISH_FROM_LIST_NOTE = 'You can finish it from “Your withdrawals” below.';
 
 /** In-flight stage of a withdrawal, for UI feedback. */
 export type OfframpStage = 'idle' | 'authorizing' | 'creating' | 'bridging' | 'notifying' | 'submitted' | 'error';
@@ -181,6 +229,18 @@ export default function useOfframp() {
   // Withdrawals whose own signed transfer the chain has not settled yet: never sent again,
   // shown as "checking your transfer" while the background check keeps asking.
   const [checking, setChecking] = useState<Record<string, true>>({});
+  // Per withdrawal, why the last send / "Complete" signed nothing (the permit was refused, the
+  // row moved on, the chain refused the tx for its height): shown under the row.
+  const [fundingNotices, setFundingNotices] = useState<Record<string, FundingNotice>>({});
+  const setFundingNotice = useCallback((id: string, notice: FundingNotice | null) => {
+    setFundingNotices((s) => {
+      if (!notice && !s[id]) return s;
+      const next = { ...s };
+      if (notice) next[id] = notice;
+      else delete next[id];
+      return next;
+    });
+  }, []);
   // Hashes the chain confirmed (code 0) this visit: registered again without asking the chain.
   const confirmedRef = useRef<Set<string>>(new Set());
   // Rows taken from a single-row answer (deposit registration, `GET /offramp/{id}`) are newer
@@ -423,11 +483,36 @@ export default function useOfframp() {
     [address, quoteBridge],
   );
 
-  /** Build + check the Skip messages, read the USDC balance afresh, sign, remember the hash for
+  /**
+   * Ask the worker for the funding permit (`POST /offramp/{id}/fund`) with a fresh holder made for
+   * this ONE signing attempt. A lost answer (network failure, the 15 s limit) is asked again ONCE
+   * with the same holder — nothing has been signed at that point; lost twice → "couldn't check".
+   * Never called by a background loop: only right before a signature the person started.
+   */
+  const askFundingPermit = useCallback(
+    async (offrampId: string): Promise<FundingAnswer> => {
+      const holder = newFundingHolder();
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          return await requestFundingPermit(offrampId, { holder, signer: 'local' }, await mintBearer());
+        } catch (err) {
+          if (!isNetworkFailure(err)) throw err;
+          console.warn('[offramp] funding permit answer lost', { offrampId, attempt }, err);
+          if (attempt >= 2) return { kind: 'refused', status: 0, code: 'funding_check_unavailable' };
+        }
+      }
+    },
+    [mintBearer],
+  );
+
+  /** Build + check the Skip messages, read the USDC balance afresh, ask the worker for the funding
+   *  permit, sign bound to it (TX memo marker + `TxBody.timeout_height`), remember the hash for
    *  this off-ramp BEFORE broadcast, broadcast via the session-key signer, then register it with
    *  Skip's relay. `onSigning` fires right before the signature (from then on money may move).
    *  Returns the ixo source tx hash and whether the chain confirmed it (code 0); a broadcast
-   *  whose confirmation timed out (it may still land) comes back with `confirmed: false`. */
+   *  whose confirmation timed out (it may still land) comes back with `confirmed: false`.
+   *  Throws `FundingRefusedError` when the permit was refused or unusable (nothing signed), or
+   *  when the chain refused the tx because the permit's height had passed (nothing sent). */
   const sendBridge = useCallback(
     async (params: {
       offrampId: string;
@@ -437,6 +522,8 @@ export default function useOfframp() {
       /** The create response's `bridge_receiver`; asked for again when missing. */
       bridgeReceiver?: string | null;
       onSigning: () => void;
+      /** The row the worker sent with its `/fund` answer. */
+      onRow?: (row: OfframpTransaction) => void;
     }): Promise<{ hash: string; confirmed: boolean }> =>
       // A payment in flight: a failed code download shows the notice, never a reload.
       withReloadHeld(async () => {
@@ -470,6 +557,20 @@ export default function useOfframp() {
         if (!balance.complete) throw new Error('Could not read the USDC balance before sending');
         if (balance.usdc.usdcMicro < BigInt(amountInMicro)) throw new InsufficientUsdcError();
 
+        // The funding permit, LAST before the signature (nothing a person does sits between the
+        // worker's answer and the signature; Jambo's signer has no PIN or review step). Only a
+        // permit for the receiver this transfer was built for is signed under; any other answer
+        // signs nothing (a worker without the route answers 404: refused too, never "go ahead").
+        const answer = await askFundingPermit(params.offrampId);
+        if (answer.transaction?.id === params.offrampId) params.onRow?.(answer.transaction);
+        const decision = permitDecision(answer, {
+          offrampId: params.offrampId,
+          bridgeReceiver: expectedReceiver,
+          network: DefaultChainNetwork,
+        });
+        if (decision.kind === 'refused') throw new FundingRefusedError(decision.refusal);
+        const bound = decision.kind === 'bound' ? decision : null;
+
         // jambo's session-key signer wraps the messages with the smart-account
         // TxExtension and broadcasts; the auth provider shows the signing modal.
         params.onSigning();
@@ -478,7 +579,10 @@ export default function useOfframp() {
         let confirmed = false;
         try {
           const result = await onSign(msgs, 'Withdraw USDC', {
-            memo: 'Withdraw USDC',
+            // Under a permit: `Withdraw USDC yc:<id>` and the permit's height as the TX's own
+            // timeout height (never the IBC packet's). Without one (testnet): as before.
+            memo: bound ? bound.memo : WITHDRAW_MEMO,
+            ...(bound ? { timeoutHeight: bound.timeoutHeight } : {}),
             onSigned: (txHash) => {
               signed.hash = txHash;
               // The caller tells the worker right after broadcast; the background retry waits.
@@ -501,6 +605,12 @@ export default function useOfframp() {
           // Nothing went out (refused, or failed in its block): forget it so it can be sent again.
           if (!(err instanceof SignBroadcastError && err.stage === 'maybe_sent' && signed.hash)) {
             if (pendingDepositsRef.current[params.offrampId]) dropPending(params.offrampId);
+            // The chain refused it because the permit's height had passed (SDK code 30): nothing
+            // was sent; the person may try again (the worker grants a new permit once that
+            // height is behind it).
+            if (isTimeoutHeightRefusal(err)) {
+              throw new FundingRefusedError({ kind: 'refused', status: 0, code: TIMEOUT_HEIGHT_CODE });
+            }
             throw err;
           }
           // Accepted for broadcast but not seen in a block yet: it may still land — keep it, and
@@ -513,7 +623,23 @@ export default function useOfframp() {
         void trackTx(chainId, hash).catch(() => undefined);
         return { hash, confirmed };
       }),
-    [address, onSign, prepareRoute, dropPending, setPendingDeposits, mintBearer],
+    [address, onSign, prepareRoute, dropPending, setPendingDeposits, mintBearer, askFundingPermit],
+  );
+
+  /** A funding transfer was not signed because the worker refused the permit (or the chain refused
+   *  the tx for its height): the row's notice, the row the worker sent, and a fresh list. */
+  const noteFundingRefusal = useCallback(
+    (offrampId: string, refusal: FundingRefusal) => {
+      const view = fundingRefusalView(refusal);
+      setFundingNotice(offrampId, {
+        message: view.message,
+        retry: view.retry,
+        retryAt: view.retry && view.retryAfterSec > 0 ? Date.now() + view.retryAfterSec * 1000 : null,
+      });
+      if (refusal.transaction?.id === offrampId) mergeTransaction(refusal.transaction);
+      void refreshTransactions().catch(() => undefined);
+    },
+    [setFundingNotice, mergeTransaction, refreshTransactions],
   );
 
   /** Preview a withdrawal end-to-end: price the bridge, then quote YC on the
@@ -674,6 +800,7 @@ export default function useOfframp() {
           onSigning: () => {
             fundsMayHaveMoved = true;
           },
+          onRow: mergeTransaction,
         });
 
         setStage('notifying');
@@ -706,6 +833,15 @@ export default function useOfframp() {
         // `create_blocked` is about an earlier attempt: the list is read again now (and, for
         // `create_in_progress`, when its wait ends), so what exists shows before the user acts.
         setStage('error');
+        if (err instanceof FundingRefusedError && lockedId) {
+          // The withdrawal exists, its transfer was not signed: the line goes under its row too,
+          // and "Complete" there (not "Withdraw" again) is how it is finished.
+          noteFundingRefusal(lockedId, err.refusal);
+          const view = fundingRefusalView(err.refusal);
+          setError(view.retry ? `${view.message} ${FUNDING_FINISH_FROM_LIST_NOTE}` : view.message);
+          setErrorDetails(null);
+          throw err;
+        }
         setError(offrampErrorMessage(err, { fundsMayHaveMoved }));
         const details = rampApiErrorDetails(err);
         setErrorDetails(details);
@@ -732,6 +868,8 @@ export default function useOfframp() {
       cancelRelist,
       lockId,
       unlockId,
+      mergeTransaction,
+      noteFundingRefusal,
     ],
   );
 
@@ -743,13 +881,19 @@ export default function useOfframp() {
    *     with a failure code, or never seen): one that went through is registered instead, one
    *     not settled yet is watched ("checking") — never sent again;
    *   - the withdrawal as the worker has it NOW (`GET /offramp/{id}`, not the list on screen)
-   *     still waits for its first transfer (lib/yellowcard/transferGuard `resendBlock`);
-   *   - the wallet's USDC, read just before signing, covers it (`sendBridge`). */
+   *     still waits for its first transfer (lib/yellowcard/transferGuard `resendBlock`, by the
+   *     row's `funding.state`: an unfunded `pending_settlement` row waits too);
+   *   - the wallet's USDC, read just before signing, covers it (`sendBridge`);
+   *   - the worker grants the funding permit (`sendBridge`): it decides from chain state, for
+   *     every device and app.
+   *  Whenever nothing is signed for a reason the person should know, the row gets a notice
+   *  (`fundingNotices`): a refused "Complete" never ends silently. */
   const retryBridge = useCallback(
     async (tx: OfframpTransaction): Promise<RetryResult> => {
       if (!lockId(tx.id)) return 'busy';
       setError(null);
       setErrorDetails(null);
+      setFundingNotice(tx.id, null);
       let fundsMayHaveMoved = false;
       try {
         // 1. A transfer this browser signed for this withdrawal: the chain decides.
@@ -775,7 +919,15 @@ export default function useOfframp() {
         const fresh = (await getOfframp(tx.id, await mintBearer())).transaction;
         mergeTransaction(fresh);
         const legacy = !!fresh.source_denom && fresh.source_denom !== SOURCE_DENOM;
-        if (legacy || resendBlock(fresh, Date.now()) !== null) return 'in_progress';
+        const block = legacy ? 'no_address' : resendBlock(fresh, Date.now());
+        if (block !== null) {
+          setFundingNotice(tx.id, {
+            message: legacy ? FUNDING_CANNOT_FINISH_MESSAGE : RESEND_BLOCK_NOTICE[block],
+            retry: false,
+            retryAt: null,
+          });
+          return 'in_progress';
+        }
         const amountUsdc = fresh.send_amount_usdc ?? fresh.amount_usd;
         if (amountUsdc == null || !fresh.deposit_address) throw new Error('Unknown send amount for this withdrawal.');
 
@@ -789,6 +941,7 @@ export default function useOfframp() {
           onSigning: () => {
             fundsMayHaveMoved = true;
           },
+          onRow: mergeTransaction,
         });
         const recorded = await finishSent(fresh.id, sent);
         if (recorded === 'not_through') setError(OFFRAMP_NOT_THROUGH);
@@ -796,6 +949,13 @@ export default function useOfframp() {
         else if (recorded === 'elsewhere') setError(OFFRAMP_DEPOSIT_RECORDED_ELSEWHERE);
         return 'sent';
       } catch (err) {
+        if (err instanceof FundingRefusedError) {
+          // Nothing was signed: the row says why (and when trying again is worth it).
+          noteFundingRefusal(tx.id, err.refusal);
+          setError(fundingRefusalView(err.refusal).message);
+          setErrorDetails(null);
+          throw err;
+        }
         setError(offrampErrorMessage(err, { fundsMayHaveMoved }));
         setErrorDetails(rampApiErrorDetails(err));
         throw err;
@@ -814,6 +974,8 @@ export default function useOfframp() {
       sendBridge,
       finishSent,
       refreshTransactions,
+      setFundingNotice,
+      noteFundingRefusal,
     ],
   );
 
@@ -915,6 +1077,8 @@ export default function useOfframp() {
     /** Withdrawals whose own transfer the chain has not settled yet (by off-ramp id): "checking
      *  your transfer", never sent again. */
     checking,
+    /** Why the last send / "Complete" of a withdrawal signed nothing (by off-ramp id). */
+    fundingNotices,
     bridgeRoute,
     previewWithdrawal,
     withdraw,

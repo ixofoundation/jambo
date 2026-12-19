@@ -1,5 +1,5 @@
 import { YELLOWCARD_WORKER_API } from '@constants/yellowcard';
-import { PRE_SIGN_TIMEOUT_MS, fetchWithTimeout } from '@utils/fetchTimeout';
+import { PRE_SIGN_TIMEOUT_MS, fetchTextWithTimeout, fetchWithTimeout } from '@utils/fetchTimeout';
 
 /**
  * Thin client for the YellowCard worker's off-ramp AND on-ramp endpoints.
@@ -67,8 +67,23 @@ export interface OfframpTransaction {
   error: string | null;
   /** Readable meaning of a YC errorCode, mapped server-side from YC's docs. */
   error_detail: string | null;
+  /** Whether this withdrawal can still receive its funding transfer, from the worker's row
+   *  (yellowcard-worker "CLIENT CONTRACT (funding permit)"). Missing on a worker without the
+   *  funding permit. Read by lib/yellowcard/fundingPermit. */
+  funding?: OfframpFunding;
   created_at: number;
   updated_at: number;
+}
+
+/** `funding.state` of a row (the worker's `fundingStateOf`, from the row only, no chain call):
+ *  `not_applicable` (no USDC route on this network), `funded` (the row records its transfer),
+ *  `closed` (it cannot be funded any more), `blocked` (a transfer that may be this withdrawal's is
+ *  undecided), `claimed` (a funding permit was granted in the last few minutes), `open`. Typed as
+ *  a string as well: an unknown value is treated as "not fundable" (fail closed). */
+export type OfframpFundingState = 'not_applicable' | 'funded' | 'closed' | 'blocked' | 'claimed' | 'open';
+
+export interface OfframpFunding {
+  state: OfframpFundingState | (string & {});
 }
 
 /** `code` on a create 403 when the amount needs identity verification and the
@@ -381,6 +396,8 @@ export interface CreateResult {
    *  forwarding account for this payment). Null/missing when the worker could not
    *  ask Skip in time — then `getBridgeReceiver` before signing. */
   bridge_receiver?: string | null;
+  /** See `OfframpTransaction.funding`. */
+  funding?: OfframpFunding;
   created_at: number;
 }
 
@@ -414,7 +431,11 @@ export function createOfframp(
   },
   bearer: string,
 ): Promise<CreateResult> {
-  return post<CreateResult>('/offramp/create', body, bearer);
+  // `fundingProtocol: 'permit'` tells the worker this app asks `POST /offramp/{id}/fund` before
+  // EVERY signature of a funding transfer (hooks/useOfframp `sendBridge`), so the new payout is
+  // not held for an app that does not. Always sent: Jambo has no signing path without a permit.
+  // A worker without the funding permit ignores the field (its create schema strips unknown keys).
+  return post<CreateResult>('/offramp/create', { ...body, fundingProtocol: 'permit' }, bearer);
 }
 
 export function notifyDeposit(
@@ -427,11 +448,127 @@ export function notifyDeposit(
   return post(`/offramp/${id}/deposit`, body, bearer, PRE_SIGN_TIMEOUT_MS);
 }
 
-/** `GET /offramp/{id}/bridge-receiver`: the exact inj1 account this withdrawal's bridge
- *  transfer must name — bound before signing. Null off mainnet (nothing is bridged);
- *  a 503 `verification_unavailable` while Skip is down. */
+/** `GET /offramp/{id}/bridge-receiver?funding=permit`: the exact inj1 account this withdrawal's
+ *  bridge transfer must name — bound before signing. Null off mainnet (nothing is bridged);
+ *  a 503 `verification_unavailable` while Skip is down. `?funding=permit` says this app asks
+ *  `POST /offramp/{id}/fund` before it signs (without it the worker treats the call as an app
+ *  without permits about to sign: it scans the chain and holds the payout for 3 minutes). */
 export function getBridgeReceiver(id: string, bearer: string): Promise<{ success: true; bridge_receiver: string | null }> {
-  return get(`/offramp/${encodeURIComponent(id)}/bridge-receiver`, bearer, PRE_SIGN_TIMEOUT_MS);
+  return get(`/offramp/${encodeURIComponent(id)}/bridge-receiver?funding=permit`, bearer, PRE_SIGN_TIMEOUT_MS);
+}
+
+/** A funding permit as the worker grants it (`POST /offramp/{id}/fund`, 200). Checked field by
+ *  field before use (lib/yellowcard/fundingPermit `checkPermit`). */
+export interface FundingPermit {
+  id: string;
+  /** The receiver the transfer must name; equal to the one the transfer was built for. */
+  bridge_receiver: string;
+  /** `yc:<payout id>`: put in the TX memo as its own word. */
+  memo: string;
+  /** Decimal string: the TX-level `TxBody.timeout_height` to sign with. */
+  timeout_height: string;
+  /** Decimal string: the chain height the worker read. */
+  chain_height: string;
+  /** Advice for the UI only; the chain height is the authority. */
+  expires_in_sec: number;
+}
+
+/** The refusal codes of `POST /offramp/{id}/fund` (yellowcard-worker CLIENT CONTRACT). */
+export const FUNDING_REFUSAL_CODES = [
+  'already_funded',
+  'funding_in_progress',
+  'funding_unclear',
+  'not_fundable',
+  'funding_check_unavailable',
+  'verification_unavailable',
+  'unsupported_account',
+] as const;
+
+/** `not_fundable` reasons. */
+export type NotFundableReason = 'status' | 'expiring' | 'legacy' | 'no_deposit_address';
+
+/**
+ * What `POST /offramp/{id}/fund` answered — never thrown for an answer that was read:
+ *  - `permit`: 200 with a permit object (still to be checked, `checkPermit`);
+ *  - `not_applicable`: 200 with `permit: null` and `funding.state: 'not_applicable'` (testnet);
+ *  - `refused`: anything else. `code` is the worker's code; a 404 (a worker without the route),
+ *    a 2xx that is neither of the above and a body that is not JSON are all
+ *    `funding_check_unavailable` (sign nothing). `status` is the HTTP status.
+ * A request whose answer was lost (network failure, time limit) throws (the caller may repeat
+ * it ONCE with the same holder).
+ */
+export type FundingAnswer =
+  | { kind: 'permit'; permit: FundingPermit; transaction?: OfframpTransaction }
+  | { kind: 'not_applicable'; transaction?: OfframpTransaction }
+  | {
+      kind: 'refused';
+      status: number;
+      code: string;
+      reason?: string;
+      retryAfterSec?: number;
+      transaction?: OfframpTransaction;
+    };
+
+/** The code a `/fund` refusal gets from its HTTP status when the body names none. */
+const FUNDING_STATUS_CODES: Record<number, string> = { 400: 'bad_request', 401: 'unauthorized', 429: 'rate_limited' };
+
+/** The time limit of one `/fund` call: the worker reads the chain (contract: give it 15 s). */
+export const FUNDING_PERMIT_TIMEOUT_MS = 15_000;
+
+function rowOf(value: unknown): OfframpTransaction | undefined {
+  const row = value as OfframpTransaction | null | undefined;
+  return row && typeof row === 'object' && typeof row.id === 'string' ? row : undefined;
+}
+
+/**
+ * `POST /offramp/{id}/fund` — ask for the funding permit right before signing a funding transfer
+ * (yellowcard-worker CLIENT CONTRACT). `holder` is a random id made for ONE signing attempt; send
+ * the same one again only to repeat a call whose answer was lost before anything was signed.
+ * Never call it from a background loop.
+ */
+export async function requestFundingPermit(
+  id: string,
+  body: { holder: string; signer: 'local' },
+  bearer: string,
+): Promise<FundingAnswer> {
+  const path = `/offramp/${encodeURIComponent(id)}/fund`;
+  // The body is read inside the same 15 s: an answer that stalls after its headers is a lost one.
+  const { res, text } = await fetchTextWithTimeout(
+    `${BASE}${path}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${bearer}` },
+      body: JSON.stringify(body),
+    },
+    FUNDING_PERMIT_TIMEOUT_MS,
+  );
+  const json = parseJsonBody(text);
+  const transaction = rowOf(json?.transaction);
+  if (res.ok) {
+    if (json?.success === true && json.permit && typeof json.permit === 'object') {
+      return { kind: 'permit', permit: json.permit as FundingPermit, transaction };
+    }
+    if (json?.success === true && json.permit === null && json?.funding?.state === 'not_applicable') {
+      return { kind: 'not_applicable', transaction };
+    }
+    return { kind: 'refused', status: res.status, code: 'funding_check_unavailable', transaction };
+  }
+  // A worker without this route (404), or a body that is not the worker's: never "go ahead".
+  // Without a code of its own the status names it: 400 (`error: "Bad Request"`: bad body, unknown
+  // row, not the caller's row) → `bad_request`; 401 (UCAN) → `unauthorized`; 429 → `rate_limited`.
+  const error = toRampApiError(path, res, json);
+  const code =
+    res.status === 404
+      ? 'funding_check_unavailable'
+      : error.code ?? FUNDING_STATUS_CODES[res.status] ?? 'funding_check_unavailable';
+  return {
+    kind: 'refused',
+    status: res.status,
+    code,
+    reason: typeof json?.reason === 'string' ? json.reason : undefined,
+    retryAfterSec: error.retryAfterSec,
+    transaction,
+  };
 }
 
 /** One USDC denom as the worker's `GET /offramp/config` describes it. */

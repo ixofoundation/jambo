@@ -40,6 +40,31 @@ describe('resendBlock', () => {
   });
 });
 
+describe('resendBlock follows the worker’s funding.state (funding permit)', () => {
+  it.each(['created', 'pending_settlement', 'pending_approval'])(
+    'open / claimed in %s: may be sent (the permit decides) — the dead "Complete" on pending_settlement is gone',
+    (status) => {
+      expect(resendBlock(row({ status, funding: { state: 'open' } }), NOW)).toBeNull();
+      expect(resendBlock(row({ status, funding: { state: 'claimed' } }), NOW)).toBeNull();
+    },
+  );
+
+  it('funded / blocked / closed / unknown never; deposit_submitted with open never', () => {
+    expect(resendBlock(row({ funding: { state: 'funded' } }), NOW)).toBe('recorded');
+    expect(resendBlock(row({ funding: { state: 'blocked' } }), NOW)).toBe('unclear');
+    expect(resendBlock(row({ funding: { state: 'closed' } }), NOW)).toBe('moved_on');
+    expect(resendBlock(row({ funding: { state: 'surprise' } }), NOW)).toBe('moved_on');
+    expect(resendBlock(row({ status: 'deposit_submitted', funding: { state: 'open' } }), NOW)).toBe('moved_on');
+  });
+
+  it('open but 150 s or less left (the worker refuses then): expiring', () => {
+    expect(resendBlock(row({ funding: { state: 'open' }, expires_at: Math.floor(NOW / 1000) + 151 }), NOW)).toBeNull();
+    expect(resendBlock(row({ funding: { state: 'open' }, expires_at: Math.floor(NOW / 1000) + 150 }), NOW)).toBe(
+      'expiring',
+    );
+  });
+});
+
 describe('fundingBlock — the defensive check before a NEW withdrawal is signed', () => {
   const HASH = 'AB'.repeat(32);
   const FREE = { signedHere: false, locked: false };
@@ -119,5 +144,28 @@ describe('waitForTransfer', () => {
       'unknown',
     );
     expect(lookup).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe('fundingBlock with funding.state (funding permit)', () => {
+  const FREE = { signedHere: false, locked: false };
+
+  it('a create answer in pending_settlement with funding open may be bridged (the permit decides)', () => {
+    expect(fundingBlock({ rows: [{ status: 'pending_settlement', funding: { state: 'open' } }], ...FREE })).toBeNull();
+  });
+
+  it('a list row that says funded / blocked / closed blocks it', () => {
+    for (const [state, block] of [
+      ['funded', 'recorded'],
+      ['blocked', 'unclear'],
+      ['closed', 'moved_on'],
+    ] as const) {
+      expect(
+        fundingBlock({
+          rows: [{ status: 'created', funding: { state: 'open' } }, row({ funding: { state } })],
+          ...FREE,
+        }),
+      ).toBe(block);
+    }
   });
 });

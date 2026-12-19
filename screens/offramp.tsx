@@ -48,6 +48,7 @@ import {
   offrampErrorMessage,
 } from 'lib/yellowcard/offrampDecision';
 import { accountNameError, isValidAccountName, normalizeAccountName } from 'lib/yellowcard/accountName';
+import { FUNDING_EXPIRY_MARGIN_MS, completeOffered, fundingStatusLabel } from 'lib/yellowcard/fundingPermit';
 import { ALL_COUNTRY_OPTIONS, countryOptions } from '@utils/countries';
 import { type KycPrefill, loadKycPrefill, waitForKycCredentialSource } from '@utils/kycPrefill';
 import { noteKycCredentialRejected, selectKycCredentialJwt } from '@utils/approvePayment';
@@ -877,6 +878,23 @@ export default function OfframpScreen() {
     return () => clearInterval(t);
   }, [decisionRetryAt]);
   const decisionRetryWaitSec = decisionRetryAt == null ? 0 : Math.max(0, Math.ceil((decisionRetryAt - nowMs) / 1000));
+
+  // A refused "Complete" (or first send) that gave a wait: the row counts it down, like the
+  // decision notice above, until its own "Try again" can be pressed.
+  const fundingRetryAt = Object.values(offramp.fundingNotices).reduce<number | null>(
+    (latest, n) => (n.retryAt != null && (latest == null || n.retryAt > latest) ? n.retryAt : latest),
+    null,
+  );
+  useEffect(() => {
+    if (fundingRetryAt == null || fundingRetryAt <= Date.now()) return;
+    setNowMs(Date.now());
+    const t = setInterval(() => {
+      const now = Date.now();
+      setNowMs(now);
+      if (now >= fundingRetryAt) clearInterval(t);
+    }, 1000);
+    return () => clearInterval(t);
+  }, [fundingRetryAt]);
 
   // No quote for an amount the quiet quote (the same call) has already found outside the window —
   // the line under the amount says what to type instead.
@@ -1780,11 +1798,14 @@ export default function OfframpScreen() {
                       // A transfer signed here that the worker has not recorded yet: it is on its way
                       // (or being checked) — never offered for a second send.
                       const depositState = offramp.depositStates[tx.id] ?? null;
+                      // An unfunded `pending_settlement` row still waits for the person's transfer
+                      // (YellowCard moves a sell there before anything is sent); a row whose
+                      // possible transfer is being checked says so (lib/yellowcard/fundingPermit).
                       const statusLabel = outcome
                         ? outcome.label
                         : bridging || depositState
                         ? 'sending'
-                        : describePayoutStatus(tx.status);
+                        : fundingStatusLabel(tx) ?? describePayoutStatus(tx.status);
                       // A send or registration for it under way, or its own transfer not settled on chain yet.
                       const txInFlight = !!offramp.inFlight[tx.id];
                       const txChecking = !!offramp.checking[tx.id];
@@ -1798,13 +1819,33 @@ export default function OfframpScreen() {
                       const abandonedStillTracking = /ABANDON/i.test(skipState) && withinPollWindow;
                       const skipFailed = /ERROR|FAIL|ABANDON/i.test(skipState) && !abandonedStillTracking;
                       const bridgeIncomplete = !tx.skip_tx_hash || skipFailed;
-                      const withinWindow = tx.expires_at != null && tx.expires_at * 1000 - Date.now() > 90_000;
+                      // The worker refuses a funding transfer 150 s before `expires_at` (lib/yellowcard/fundingPermit).
+                      const withinWindow =
+                        tx.expires_at != null && tx.expires_at * 1000 - Date.now() > FUNDING_EXPIRY_MARGIN_MS;
                       const incomplete = !isTerminal && bridgeIncomplete && withinWindow && !inProgress;
-                      // Only a withdrawal with NO recorded transfer can be sent again: never while the
-                      // worker is handling the funds (returning / returned / with the team), a transfer
-                      // signed here is unrecorded, or one is already recorded (the worker follows that
-                      // one to its end and refuses a second, 409 `deposit_already_recorded`).
-                      const canComplete = incomplete && !legacyRow && !outcome && !depositState && !tx.skip_tx_hash;
+                      // Only a withdrawal the worker shows as still waiting for its transfer can be
+                      // sent: `funding.state` `open` / `claimed`, in `created`, `pending_settlement`
+                      // or `pending_approval`, more than 150 s before it expires (without `funding`, a
+                      // worker before the permit: `created` only) — lib/yellowcard/fundingPermit
+                      // `completeOffered`. Never while the worker is handling the funds (returning /
+                      // returned / with the team) or a transfer signed here is unrecorded. Pressing it
+                      // asks the worker's funding permit, which decides from the chain.
+                      const canComplete =
+                        !isTerminal &&
+                        withinWindow &&
+                        !inProgress &&
+                        !legacyRow &&
+                        !outcome &&
+                        !depositState &&
+                        completeOffered(tx, Date.now());
+                      // Why the last "Complete" (or first send) signed nothing, with its wait.
+                      const fundingNotice = offramp.fundingNotices[tx.id] ?? null;
+                      const showFundingNotice =
+                        !!fundingNotice && !isTerminal && !inProgress && (!tx.skip_tx_hash || !fundingNotice.retry);
+                      const fundingWaitSec =
+                        fundingNotice?.retryAt != null
+                          ? Math.max(0, Math.ceil((fundingNotice.retryAt - nowMs) / 1000))
+                          : 0;
                       return (
                         <div key={tx.id} className={styles.txCard}>
                           <button className={styles.txHead} onClick={() => setExpandedTxId(expanded ? null : tx.id)}>
@@ -1843,7 +1884,32 @@ export default function OfframpScreen() {
                             </div>
                           )}
 
-                          {canComplete && !RAMPS_PAUSED && (
+                          {showFundingNotice && fundingNotice && canComplete && fundingWaitSec > 0 && !RAMPS_PAUSED ? (
+                            // A wait was given: the waiting notice (as for `create_in_progress`) takes
+                            // the button's place; its own "Try again" runs "Complete" when it is over.
+                            <OfframpDecisionNotice
+                              view={{
+                                kind: 'pending',
+                                title: 'Not sent yet',
+                                message: fundingNotice.message,
+                                retryAfterSec: fundingWaitSec,
+                              }}
+                              retryWaitSec={fundingWaitSec}
+                              onRetry={() => void onRetry(tx)}
+                              retryDisabled={retryingId === tx.id || txInFlight}
+                            />
+                          ) : (
+                            showFundingNotice &&
+                            fundingNotice && (
+                              <div className={styles.completeBar}>
+                                <span className={styles.warnLine} role='status'>
+                                  {fundingNotice.message}
+                                </span>
+                              </div>
+                            )
+                          )}
+
+                          {canComplete && !RAMPS_PAUSED && !(showFundingNotice && fundingWaitSec > 0) && (
                             <div className={styles.completeBar}>
                               <span className={styles.warnLine}>
                                 Transfer didn’t complete — finish before it expires.
