@@ -23,7 +23,7 @@ import {
   withDeposit,
   withoutDeposit,
 } from 'lib/yellowcard/pendingDeposit';
-import { judgeTransfer, resendBlock, waitForTransfer } from 'lib/yellowcard/transferGuard';
+import { fundingBlock, judgeTransfer, resendBlock, waitForTransfer } from 'lib/yellowcard/transferGuard';
 import { displayToBase } from '@utils/denomAmount';
 import { lookupIxoTx } from '@utils/ixoTxLookup';
 import { getWalletBalances } from '@utils/usdcBalance';
@@ -34,6 +34,9 @@ import {
   type OfframpTransaction,
   type QuoteResult,
   type RampApiErrorDetails,
+  OFFRAMP_CREATE_IN_PROGRESS_CODE,
+  OfframpCreateConnectionLostError,
+  RampApiError,
   createOfframp,
   getBridgeReceiver,
   fetchOfframpConfig,
@@ -45,9 +48,12 @@ import {
   rampApiErrorDetails,
 } from 'lib/yellowcard/offrampClient';
 import {
+  OFFRAMP_ALREADY_UNDER_WAY,
   OFFRAMP_DEPOSIT_RECORDED_ELSEWHERE,
   OFFRAMP_DEPOSIT_UNCONFIRMED,
   OFFRAMP_NOT_THROUGH,
+  isEarlierAttemptRefusal,
+  offrampDecisionView,
   offrampErrorMessage,
 } from 'lib/yellowcard/offrampDecision';
 import { mintOfframpBearer } from '@utils/ucanYellowcard';
@@ -181,6 +187,20 @@ export default function useOfframp() {
   // than any list request started before them: `refreshTransactions` keeps them.
   const listGenRef = useRef(0);
   const rowGenRef = useRef<Record<string, number>>({});
+  // The list as last rendered, for the check right before a new withdrawal is signed.
+  const transactionsRef = useRef<OfframpTransaction[]>([]);
+  useEffect(() => {
+    transactionsRef.current = transactions;
+  }, [transactions]);
+  // One later read of the list when a `create_in_progress` wait ends (an earlier attempt still
+  // being finished). Replaced by the next withdrawal; gone on unmount or an account change.
+  const relistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelRelist = useCallback(() => {
+    if (relistTimerRef.current != null) clearTimeout(relistTimerRef.current);
+    relistTimerRef.current = null;
+  }, []);
+  // Also when the signed-in account changes: a pending read belongs to the previous one.
+  useEffect(() => cancelRelist, [cancelRelist, did, address]);
 
   const lockId = useCallback((id: string): boolean => {
     if (busyIdsRef.current.has(id)) return false;
@@ -251,6 +271,21 @@ export default function useOfframp() {
     );
     return res.transactions;
   }, [mintBearer]);
+
+  /** Read the list now and, when `laterMs` is given, once more after it: a withdrawal the app
+   *  never saw an answer for may exist. Only the list is read; the create is never retried. */
+  const relistNowAndAfter = useCallback(
+    (laterMs: number | null) => {
+      cancelRelist();
+      void refreshTransactions().catch(() => undefined);
+      if (laterMs == null) return;
+      relistTimerRef.current = setTimeout(() => {
+        relistTimerRef.current = null;
+        void refreshTransactions().catch(() => undefined);
+      }, laterMs);
+    },
+    [cancelRelist, refreshTransactions],
+  );
 
   /** Forget this browser's record of a transfer — always together with a fresh look at the row,
    *  so the screen never decides on a list from before. */
@@ -536,6 +571,7 @@ export default function useOfframp() {
       withdrawingRef.current = true;
       // The new withdrawal's id, locked against "Complete" and the background check while it is sent.
       let lockedId: string | null = null;
+      cancelRelist();
       setError(null);
       setErrorDetails(null);
       // Flips once the user is asked to sign the bridge transfer. Before that
@@ -585,7 +621,10 @@ export default function useOfframp() {
             ...(params.skipBridge ? {} : { sourceDenom }),
           },
           createBearer,
-        );
+        ).catch((err: unknown) => {
+          // No worker answer was read: the worker may still create it (see the error's doc).
+          throw err instanceof RampApiError ? err : new OfframpCreateConnectionLostError(err);
+        });
         setActive(created);
         void refreshTransactions().catch(() => undefined);
 
@@ -601,9 +640,30 @@ export default function useOfframp() {
           throw new Error('YellowCard did not return a deposit address for this sell. Check the worker logs.');
         }
 
+        // Defensive, before signing: never bridge a withdrawal that is (or may be) funded or being
+        // funded — locked by "Complete", signed on this device, or not `created` by the create
+        // answer or the list (lib/yellowcard/transferGuard `fundingBlock`). Checked under the lock.
+        const locked = !lockId(created.id);
+        if (!locked) lockedId = created.id;
+        const underWay = fundingBlock({
+          // The create answer has no funding fields of its own today: the list row adds them.
+          rows: [created, transactionsRef.current.find((t) => t.id === created.id)],
+          signedHere: !!pendingDepositsRef.current[created.id],
+          locked,
+        });
+        if (underWay) {
+          console.warn('[offramp] the created withdrawal is already under way; nothing is signed', {
+            id: created.id,
+            why: underWay,
+          });
+          setStage('error');
+          setError(OFFRAMP_ALREADY_UNDER_WAY);
+          setErrorDetails(null);
+          await refreshTransactions().catch(() => undefined);
+          return created;
+        }
+
         setStage('bridging');
-        if (lockId(created.id)) lockedId = created.id;
-        else throw new Error('This withdrawal is already being sent');
         const sent = await sendBridge({
           offrampId: created.id,
           amountUsdc: params.amountUsdc,
@@ -639,19 +699,40 @@ export default function useOfframp() {
         await refreshTransactions().catch(() => undefined);
         return created;
       } catch (err) {
-        // Nothing was created: `active` stays as it was and the caller's form
-        // keeps its values, so the same withdrawal can simply be sent again —
-        // which is how a `decision_pending` / `decision_in_review` resumes.
+        // `active` stays as it was and the caller's form keeps its values, so the same withdrawal
+        // can be sent again — which is how a `decision_pending` / `decision_in_review` /
+        // `create_in_progress` resumes. A worker refusal created nothing. A create cut off before
+        // its answer may or may not have been created, and a `create_in_progress` /
+        // `create_blocked` is about an earlier attempt: the list is read again now (and, for
+        // `create_in_progress`, when its wait ends), so what exists shows before the user acts.
         setStage('error');
         setError(offrampErrorMessage(err, { fundsMayHaveMoved }));
-        setErrorDetails(rampApiErrorDetails(err));
+        const details = rampApiErrorDetails(err);
+        setErrorDetails(details);
+        if (err instanceof OfframpCreateConnectionLostError) {
+          relistNowAndAfter(null);
+        } else if (isEarlierAttemptRefusal(details)) {
+          // Again when the waiting notice's countdown ends (the same seconds the screen counts).
+          const view = details?.code === OFFRAMP_CREATE_IN_PROGRESS_CODE ? offrampDecisionView(details) : null;
+          relistNowAndAfter(view && view.kind === 'pending' ? view.retryAfterSec * 1000 : null);
+        }
         throw err;
       } finally {
         withdrawingRef.current = false;
         if (lockedId) unlockId(lockedId);
       }
     },
-    [mintBearer, prepareRoute, sendBridge, finishSent, refreshTransactions, lockId, unlockId],
+    [
+      mintBearer,
+      prepareRoute,
+      sendBridge,
+      finishSent,
+      refreshTransactions,
+      relistNowAndAfter,
+      cancelRelist,
+      lockId,
+      unlockId,
+    ],
   );
 
   /** Re-run ONLY the bridge leg for an existing sell whose YC settlement is still open (deposit

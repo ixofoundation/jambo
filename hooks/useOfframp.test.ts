@@ -18,6 +18,9 @@ const HASH_2 = 'B2'.repeat(32);
 const ADDRESS = 'ixo1testwallet';
 const OFFRAMP_ID = 'or-test-1';
 
+// The signed-in account (switched by one test).
+const account = vi.hoisted(() => ({ address: 'ixo1testwallet', did: 'did:ixo:ixo1testwallet' }));
+
 const mocks = vi.hoisted(() => ({
   onSign: vi.fn(),
   createOfframp: vi.fn(),
@@ -32,7 +35,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@hooks/useAuth', () => ({
-  useAuth: () => ({ address: 'ixo1testwallet', did: 'did:ixo:ixo1testwallet', onSign: mocks.onSign }),
+  useAuth: () => ({ address: account.address, did: account.did, onSign: mocks.onSign }),
 }));
 vi.mock('@utils/ucanYellowcard', () => ({ mintOfframpBearer: async () => 'bearer' }));
 vi.mock('@utils/ixoTxLookup', () => ({ lookupIxoTx: mocks.lookupIxoTx }));
@@ -61,7 +64,12 @@ vi.mock('lib/yellowcard/offrampClient', async (importOriginal) => ({
 
 import useOfframp from './useOfframp';
 import { SignBroadcastError } from 'lib/authHub/signAndBroadcast';
-import { OFFRAMP_NOT_THROUGH } from 'lib/yellowcard/offrampDecision';
+import { OfframpCreateConnectionLostError, RampApiError } from 'lib/yellowcard/offrampClient';
+import {
+  OFFRAMP_ALREADY_UNDER_WAY,
+  OFFRAMP_CREATE_CONNECTION_LOST,
+  OFFRAMP_NOT_THROUGH,
+} from 'lib/yellowcard/offrampDecision';
 import { DEPOSIT_RETRY_EVERY_MS, pendingDepositsKey } from 'lib/yellowcard/pendingDeposit';
 
 type Hook = ReturnType<typeof useOfframp>;
@@ -130,6 +138,8 @@ const WITHDRAW = {
 let browser: ReturnType<typeof installFakeBrowser>;
 
 beforeEach(() => {
+  account.address = ADDRESS;
+  account.did = `did:ixo:${ADDRESS}`;
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
   vi.setSystemTime(NOW);
   browser = installFakeBrowser('https://jambo.test/profile/offramp');
@@ -159,7 +169,7 @@ afterEach(() => {
 });
 
 async function mount() {
-  await render(createElement(Probe));
+  return render(createElement(Probe));
 }
 
 /** Lets the background check run once more (its 15 s cadence). */
@@ -443,5 +453,232 @@ describe('useOfframp: double taps and the balance', () => {
     });
     expect(mocks.onSign).not.toHaveBeenCalled();
     expect(hook.error).toMatch(/Nothing was sent/);
+  });
+});
+
+describe('useOfframp: a create the app may not have seen', () => {
+  async function withdrawOutcome() {
+    let outcome: unknown;
+    await act(async () => {
+      outcome = await hook.withdraw(WITHDRAW).catch((e: unknown) => e);
+    });
+    return outcome;
+  }
+
+  async function advance(ms: number) {
+    await act(async () => {
+      vi.advanceTimersByTime(ms);
+    });
+    await settle();
+  }
+
+  it('cut off before the answer: its own line, nothing signed, the list read now (once)', async () => {
+    await mount();
+    mocks.createOfframp.mockRejectedValueOnce(new TypeError('Load failed'));
+
+    expect(await withdrawOutcome()).toBeInstanceOf(OfframpCreateConnectionLostError);
+    // The copy says nothing was sent: the failure came before any signature (fundsMayHaveMoved false).
+    expect(hook.error).toBe(OFFRAMP_CREATE_CONNECTION_LOST);
+    expect(hook.errorDetails).toBeNull();
+    expect(mocks.onSign).not.toHaveBeenCalled();
+    expect(mocks.listOfframps).toHaveBeenCalledTimes(1);
+
+    // No later read (the worker no longer finishes a create after a disconnect), and the create
+    // itself is never retried.
+    await advance(120_000);
+    expect(mocks.listOfframps).toHaveBeenCalledTimes(1);
+    expect(mocks.createOfframp).toHaveBeenCalledTimes(1);
+  });
+
+  it('409 create_in_progress: the list is read now and again when the wait ends', async () => {
+    await mount();
+    mocks.createOfframp.mockRejectedValueOnce(
+      new RampApiError('x', { status: 409, code: 'create_in_progress', serverMessage: 'x', retryAfterSec: 20 }),
+    );
+    expect(await withdrawOutcome()).toBeInstanceOf(RampApiError);
+    expect(hook.errorDetails?.code).toBe('create_in_progress');
+    expect(mocks.listOfframps).toHaveBeenCalledTimes(1);
+
+    await advance(19_000);
+    expect(mocks.listOfframps).toHaveBeenCalledTimes(1);
+    await advance(1_000);
+    expect(mocks.listOfframps).toHaveBeenCalledTimes(2);
+    expect(mocks.createOfframp).toHaveBeenCalledTimes(1);
+    expect(mocks.onSign).not.toHaveBeenCalled();
+  });
+
+  it('409 create_blocked: the list is read now (no wait to read it again after)', async () => {
+    await mount();
+    mocks.createOfframp.mockRejectedValueOnce(
+      new RampApiError('x', { status: 409, code: 'create_blocked', serverMessage: 'x' }),
+    );
+    await withdrawOutcome();
+    expect(mocks.listOfframps).toHaveBeenCalledTimes(1);
+    await advance(120_000);
+    expect(mocks.listOfframps).toHaveBeenCalledTimes(1);
+    expect(mocks.createOfframp).toHaveBeenCalledTimes(1);
+  });
+
+  it('any other refusal of the create does not re-read the list', async () => {
+    await mount();
+    mocks.createOfframp.mockRejectedValueOnce(
+      new RampApiError('x', { status: 503, code: 'decision_pending', serverMessage: 'x', retryAfterSec: 10 }),
+    );
+    await withdrawOutcome();
+    await advance(60_000);
+    expect(mocks.listOfframps).not.toHaveBeenCalled();
+  });
+
+  it('the answer is an existing withdrawal past "waiting for your transfer": never bridged', async () => {
+    await mount();
+    mocks.createOfframp.mockResolvedValueOnce({
+      ...row({ status: 'deposit_submitted' }),
+      success: true,
+      bridge_receiver: 'inj1receiver',
+    });
+    await withdrawOutcome();
+    expect(mocks.onSign).not.toHaveBeenCalled();
+    expect(mocks.getWalletBalances).not.toHaveBeenCalled();
+    expect(hook.error).toBe(OFFRAMP_ALREADY_UNDER_WAY);
+    expect(hook.stage).toBe('error');
+    expect(mocks.listOfframps).toHaveBeenCalled();
+  });
+
+  it('the list on screen shows a recorded transfer for the returned id: never bridged', async () => {
+    mocks.listOfframps.mockResolvedValue({ success: true, count: 1, transactions: [row({ skip_tx_hash: HASH_1 })] });
+    await mount();
+    await act(async () => {
+      await hook.refreshTransactions();
+    });
+    await withdrawOutcome();
+    expect(mocks.onSign).not.toHaveBeenCalled();
+    expect(hook.error).toBe(OFFRAMP_ALREADY_UNDER_WAY);
+  });
+
+  it('this device signed a transfer for the returned id: never bridged again', async () => {
+    storeMarker(HASH_1);
+    mocks.lookupIxoTx.mockResolvedValue({ found: false });
+    await mount();
+    await withdrawOutcome();
+    expect(mocks.onSign).not.toHaveBeenCalled();
+    expect(hook.error).toBe(OFFRAMP_ALREADY_UNDER_WAY);
+  });
+
+  it('"Complete" is sending the returned id right now: never bridged, and no "nothing was sent" line', async () => {
+    let answerGet: (v: unknown) => void = () => undefined;
+    mocks.getOfframp.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answerGet = resolve;
+        }),
+    );
+    await mount();
+    let completing: Promise<unknown> = Promise.resolve();
+    await act(async () => {
+      completing = hook.retryBridge(row());
+    });
+    expect(hook.inFlight[OFFRAMP_ID]).toBe(true);
+
+    await withdrawOutcome();
+    expect(mocks.onSign).not.toHaveBeenCalled();
+    expect(hook.error).toBe(OFFRAMP_ALREADY_UNDER_WAY);
+    // "Complete" keeps its own lock.
+    expect(hook.inFlight[OFFRAMP_ID]).toBe(true);
+
+    await act(async () => {
+      answerGet({ success: true, transaction: row({ skip_tx_hash: HASH_1 }) });
+      await completing;
+    });
+    expect(mocks.onSign).not.toHaveBeenCalled();
+  });
+
+  it('a new withdrawal (nothing known about the id) is still bridged once', async () => {
+    signerAnswers({ hash: HASH_1, outcome: 'ok' });
+    mocks.notifyDeposit.mockResolvedValue({ success: true, transaction: row({ skip_tx_hash: HASH_1 }) });
+    mocks.listOfframps.mockResolvedValue({ success: true, count: 1, transactions: [row()] });
+    await mount();
+    await act(async () => {
+      await hook.refreshTransactions();
+    });
+    await withdrawOutcome();
+    expect(mocks.onSign).toHaveBeenCalledTimes(1);
+    expect(hook.error).toBeNull();
+  });
+});
+
+describe('useOfframp: the defensive check before a new withdrawal is signed is conservative', () => {
+  it('a create answer that is not `created` (here `pending_settlement`) is never bridged', async () => {
+    mocks.createOfframp.mockResolvedValueOnce({
+      ...row({ status: 'pending_settlement' }),
+      success: true,
+      bridge_receiver: 'inj1receiver',
+    });
+    await mount();
+    await act(async () => {
+      await hook.withdraw(WITHDRAW);
+    });
+    expect(mocks.onSign).not.toHaveBeenCalled();
+    expect(hook.error).toBe(OFFRAMP_ALREADY_UNDER_WAY);
+    expect(mocks.listOfframps).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a status other than `created`', { status: 'pending_settlement' }],
+    ['a bridge status', { skip_status: 'returning_to_ixo' }],
+  ])('a list row for the returned id with %s: never bridged', async (_, over) => {
+    mocks.listOfframps.mockResolvedValue({ success: true, count: 1, transactions: [row(over)] });
+    await mount();
+    await act(async () => {
+      await hook.refreshTransactions();
+    });
+    await act(async () => {
+      await hook.withdraw(WITHDRAW);
+    });
+    expect(mocks.onSign).not.toHaveBeenCalled();
+    expect(hook.error).toBe(OFFRAMP_ALREADY_UNDER_WAY);
+  });
+
+  it('a pending list read is dropped when the signed-in account changes', async () => {
+    const rendered = await mount();
+    mocks.createOfframp.mockRejectedValueOnce(
+      new RampApiError('x', { status: 409, code: 'create_in_progress', serverMessage: 'x', retryAfterSec: 20 }),
+    );
+    await act(async () => {
+      await hook.withdraw(WITHDRAW).catch(() => undefined);
+    });
+    expect(mocks.listOfframps).toHaveBeenCalledTimes(1);
+    account.address = 'ixo1otherwallet';
+    account.did = 'did:ixo:ixo1otherwallet';
+    await act(async () => {
+      rendered.renderer.update(createElement(Probe));
+    });
+    await settle();
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+    });
+    await settle();
+    expect(mocks.listOfframps).toHaveBeenCalledTimes(1);
+  });
+
+  it('a pending list read is dropped by the next withdrawal', async () => {
+    await mount();
+    mocks.createOfframp.mockRejectedValueOnce(
+      new RampApiError('x', { status: 409, code: 'create_in_progress', serverMessage: 'x', retryAfterSec: 20 }),
+    );
+    await act(async () => {
+      await hook.withdraw(WITHDRAW).catch(() => undefined);
+    });
+    // The next withdrawal is refused by the decision rail (no list read of its own).
+    mocks.createOfframp.mockRejectedValueOnce(
+      new RampApiError('x', { status: 503, code: 'decision_pending', serverMessage: 'x', retryAfterSec: 10 }),
+    );
+    await act(async () => {
+      await hook.withdraw(WITHDRAW).catch(() => undefined);
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+    });
+    await settle();
+    expect(mocks.listOfframps).toHaveBeenCalledTimes(1);
   });
 });

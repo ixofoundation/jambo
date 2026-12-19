@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { OfframpTransaction } from 'lib/yellowcard/offrampClient';
 import { DEPOSIT_NOT_FOUND_AFTER_MS } from 'lib/yellowcard/pendingDeposit';
-import { judgeTransfer, resendBlock, waitForTransfer } from './transferGuard';
+import { fundingBlock, judgeTransfer, resendBlock, waitForTransfer } from './transferGuard';
 
 const NOW = Date.UTC(2026, 11, 14, 12, 53, 56);
 
@@ -37,6 +37,42 @@ describe('resendBlock', () => {
     expect(resendBlock(row({ expires_at: Math.floor(NOW / 1000) + 60 }), NOW)).toBe('expiring');
     expect(resendBlock(row({ expires_at: null }), NOW)).toBe('expiring');
     expect(resendBlock(row({ deposit_address: null }), NOW)).toBe('no_address');
+  });
+});
+
+describe('fundingBlock — the defensive check before a NEW withdrawal is signed', () => {
+  const HASH = 'AB'.repeat(32);
+  const FREE = { signedHere: false, locked: false };
+  const answer = (status = 'created') => ({ status });
+
+  it('a fresh `created` answer, not in the list (or listed as `created`, unfunded), may be bridged', () => {
+    expect(fundingBlock({ rows: [answer(), undefined], ...FREE })).toBeNull();
+    expect(fundingBlock({ rows: [answer(), row()], ...FREE })).toBeNull();
+  });
+
+  it('locked by another send, or signed on this device: blocked, whatever the rows say', () => {
+    expect(fundingBlock({ rows: [answer(), row()], signedHere: false, locked: true })).toBe('locked');
+    expect(fundingBlock({ rows: [answer(), row()], signedHere: true, locked: false })).toBe('signed_here');
+    expect(fundingBlock({ rows: [answer(), row()], signedHere: true, locked: true })).toBe('locked');
+  });
+
+  it.each(['pending_settlement', 'deposit_submitted', 'pending_approval', 'completed', 'failed', 'expired', ''])(
+    'any status other than `created` (%j) is blocked, in the answer or the list row',
+    (status) => {
+      expect(fundingBlock({ rows: [answer(status), undefined], ...FREE })).toBe('moved_on');
+      expect(fundingBlock({ rows: [answer(), row({ status })], ...FREE })).toBe('moved_on');
+    },
+  );
+
+  it('a list row with a recorded transfer or a bridge status is blocked', () => {
+    expect(fundingBlock({ rows: [answer(), row({ skip_tx_hash: HASH })], ...FREE })).toBe('recorded');
+    expect(fundingBlock({ rows: [answer(), row({ skip_status: 'returning_to_ixo' })], ...FREE })).toBe('moved_on');
+    expect(fundingBlock({ rows: [answer(), row({ skip_status: 'STATE_SUBMITTED' })], ...FREE })).toBe('moved_on');
+  });
+
+  it('the same fields on the create answer itself (should a worker ever send them) are read too', () => {
+    expect(fundingBlock({ rows: [{ status: 'created', skip_tx_hash: HASH }, undefined], ...FREE })).toBe('recorded');
+    expect(fundingBlock({ rows: [{ status: 'created', skip_status: 'x' }, undefined], ...FREE })).toBe('moved_on');
   });
 });
 
