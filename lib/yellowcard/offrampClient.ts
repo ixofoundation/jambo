@@ -1,5 +1,5 @@
 import { YELLOWCARD_WORKER_API } from '@constants/yellowcard';
-import { PRE_SIGN_TIMEOUT_MS, fetchWithTimeout } from '@utils/fetchTimeout';
+import { PRE_SIGN_TIMEOUT_MS, fetchTextWithTimeout, fetchWithTimeout } from '@utils/fetchTimeout';
 
 /**
  * Thin client for the YellowCard worker's off-ramp AND on-ramp endpoints.
@@ -509,6 +509,9 @@ export type FundingAnswer =
       transaction?: OfframpTransaction;
     };
 
+/** The code a `/fund` refusal gets from its HTTP status when the body names none. */
+const FUNDING_STATUS_CODES: Record<number, string> = { 400: 'bad_request', 401: 'unauthorized', 429: 'rate_limited' };
+
 /** The time limit of one `/fund` call: the worker reads the chain (contract: give it 15 s). */
 export const FUNDING_PERMIT_TIMEOUT_MS = 15_000;
 
@@ -529,7 +532,8 @@ export async function requestFundingPermit(
   bearer: string,
 ): Promise<FundingAnswer> {
   const path = `/offramp/${encodeURIComponent(id)}/fund`;
-  const res = await fetchWithTimeout(
+  // The body is read inside the same 15 s: an answer that stalls after its headers is a lost one.
+  const { res, text } = await fetchTextWithTimeout(
     `${BASE}${path}`,
     {
       method: 'POST',
@@ -538,7 +542,7 @@ export async function requestFundingPermit(
     },
     FUNDING_PERMIT_TIMEOUT_MS,
   );
-  const json = parseJsonBody(await res.text());
+  const json = parseJsonBody(text);
   const transaction = rowOf(json?.transaction);
   if (res.ok) {
     if (json?.success === true && json.permit && typeof json.permit === 'object') {
@@ -550,8 +554,13 @@ export async function requestFundingPermit(
     return { kind: 'refused', status: res.status, code: 'funding_check_unavailable', transaction };
   }
   // A worker without this route (404), or a body that is not the worker's: never "go ahead".
+  // Without a code of its own the status names it: 400 (`error: "Bad Request"`: bad body, unknown
+  // row, not the caller's row) → `bad_request`; 401 (UCAN) → `unauthorized`; 429 → `rate_limited`.
   const error = toRampApiError(path, res, json);
-  const code = res.status === 404 || !error.code ? 'funding_check_unavailable' : error.code;
+  const code =
+    res.status === 404
+      ? 'funding_check_unavailable'
+      : error.code ?? FUNDING_STATUS_CODES[res.status] ?? 'funding_check_unavailable';
   return {
     kind: 'refused',
     status: res.status,

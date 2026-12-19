@@ -44,6 +44,36 @@ export async function fetchWithTimeout(
   }
 }
 
+/**
+ * `fetch` AND the read of its body, both inside one `timeoutMs` (`fetchWithTimeout` stops its timer
+ * once the headers arrive, so a body that stalls after them would wait forever). The request is
+ * aborted when the time is up; the error is a `RequestTimeoutError` either way.
+ */
+export async function fetchTextWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs: number = PRE_SIGN_TIMEOUT_MS,
+): Promise<{ res: Response; text: string }> {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller?.abort();
+      reject(new RequestTimeoutError(url, timeoutMs));
+    }, timeoutMs);
+  });
+  const request = (async () => {
+    const res = await fetch(url, { ...init, signal: controller?.signal ?? init.signal });
+    const text = await res.text();
+    return { res, text };
+  })();
+  try {
+    return await Promise.race([request, timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /** Any promise, limited to `timeoutMs` (for SDK calls that take no AbortSignal, e.g. RPC queries). */
 export async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | null = null;

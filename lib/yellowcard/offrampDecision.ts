@@ -4,6 +4,7 @@ import { BridgeBuildError, BridgeQuoteError } from 'lib/skip/skipBridge';
 import {
   FUNDING_TOO_SLOW_MESSAGE,
   FundingRefusedError,
+  SESSION_ENDED_MESSAGE,
   fundingRefusalView,
   isTimeoutHeightRefusal,
 } from 'lib/yellowcard/fundingPermit';
@@ -78,7 +79,6 @@ const QUOTE_FAILED_MESSAGE =
   'We couldn’t get a price for this amount right now. Try a different amount, or try again in a few minutes. Nothing was sent — your USDC is safe in your wallet.';
 
 const INSUFFICIENT_FUNDS_MESSAGE = 'Your wallet doesn’t have enough USDC for this amount right now. Nothing was sent.';
-const SESSION_ENDED_MESSAGE = 'Your session has ended. Please sign in again — nothing was sent.';
 
 /** The transfer was refused or failed in its block: nothing moved. */
 export const OFFRAMP_NOT_THROUGH =

@@ -20,8 +20,9 @@ import type { FundingAnswer, FundingPermit, OfframpTransaction } from 'lib/yello
 /** Worker statuses a funding transfer may still go to (the worker's own list). */
 export const FUNDABLE_STATUSES: ReadonlySet<string> = new Set(['created', 'pending_settlement', 'pending_approval']);
 
-/** "Complete" is not offered (and a new transfer not signed) this close to the deadline. */
-export const FUNDING_EXPIRY_MARGIN_MS = 90_000;
+/** "Complete" is not offered (and a new transfer not signed) this close to the deadline: the
+ *  worker turns a row `closed` and refuses `/fund` (`not_fundable`, `expiring`) 150 s before it. */
+export const FUNDING_EXPIRY_MARGIN_MS = 150_000;
 
 /** The most blocks a permit may run ahead of the height the worker read. The worker grants 30
  *  (110 for a remote signer, which Jambo never asks for); anything far beyond would weaken the
@@ -164,12 +165,19 @@ export const FUNDING_NOT_PREPARED_MESSAGE =
 export const FUNDING_RATE_LIMITED_MESSAGE =
   'Too many attempts at once. Nothing was sent. Please try again in a minute.';
 /** "Complete" found the withdrawal past waiting for its transfer (its status moved on). */
+/** `/fund` answered 400 (bad body, unknown row, not this account's row): nothing was sent. */
+export const FUNDING_BAD_REQUEST_MESSAGE = 'This withdrawal can’t be finished from here. Check “Your withdrawals”.';
+/** The worker did not accept this session (401), as for every other call: sign in again. */
+export const SESSION_ENDED_MESSAGE = 'Your session has ended. Please sign in again — nothing was sent.';
 export const FUNDING_MOVED_ON_MESSAGE =
   'This withdrawal is no longer waiting for a transfer, so nothing was sent. Its status above shows where it is.';
 
 export function fundingInProgressMessage(retryAfterSec: number | undefined): string {
   const minutes = Math.max(1, Math.ceil((retryAfterSec ?? 60) / 60));
-  return `Another screen is finishing this withdrawal. Try again in about ${minutes} minute${
+  // True whether another screen holds the permit or this one's own earlier attempt does (an answer
+  // that was lost after the worker granted it, a signature that failed before it was made, a tx
+  // refused for its height): the worker cannot tell them apart.
+  return `This withdrawal is still being finished. Try again in about ${minutes} minute${
     minutes === 1 ? '' : 's'
   }. Nothing was sent from this screen.`;
 }
@@ -224,11 +232,18 @@ export function fundingRefusalView(
       return { message: FUNDING_NOT_PREPARED_MESSAGE, retry: true, retryAfterSec: 0 };
     case 'rate_limited':
       return { message: FUNDING_RATE_LIMITED_MESSAGE, retry: true, retryAfterSec: wait('rate_limited') };
+    case 'bad_request':
+      return { message: FUNDING_BAD_REQUEST_MESSAGE, retry: false, retryAfterSec: 0 };
+    case 'unauthorized':
+      return { message: SESSION_ENDED_MESSAGE, retry: false, retryAfterSec: 0 };
     case 'funding_check_unavailable':
     case 'verification_unavailable':
       return { message: FUNDING_CHECK_UNAVAILABLE_MESSAGE, retry: true, retryAfterSec: wait(refusal.code) };
     default:
-      // Anything else (400, 401, an unknown code): nothing was signed; try again.
+      // Anything else (an unknown code): nothing was signed. A 400 / 401 that carried a code of
+      // its own reads as the status says; everything else: try again.
+      if (refusal.status === 400) return { message: FUNDING_BAD_REQUEST_MESSAGE, retry: false, retryAfterSec: 0 };
+      if (refusal.status === 401) return { message: SESSION_ENDED_MESSAGE, retry: false, retryAfterSec: 0 };
       if (refusal.status === 429) {
         return { message: FUNDING_RATE_LIMITED_MESSAGE, retry: true, retryAfterSec: wait('rate_limited') };
       }
@@ -296,8 +311,8 @@ export function rowFundingBlock(
 
 /** Whether the history offers "Complete" for this row (screens/offramp): it waits for its
  *  transfer by `rowFundingBlock` and more than `FUNDING_EXPIRY_MARGIN_MS` are left. With
- *  `funding.state` the worker already turns a row `closed` 150 s before `expires_at`, so the 90 s
- *  here only matters for a worker without the permit (as before). The screen adds its own local
+ *  `funding.state` the worker already turns a row `closed` 150 s before `expires_at`; the same 150 s
+ *  here keeps "Complete" away from a row the worker would only refuse. The screen adds its own local
  *  conditions (a transfer signed on this device, a send under way, legacy USDC). */
 export function completeOffered(
   row: Pick<

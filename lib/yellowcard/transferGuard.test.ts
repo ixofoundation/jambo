@@ -57,8 +57,9 @@ describe('resendBlock follows the worker’s funding.state (funding permit)', ()
     expect(resendBlock(row({ status: 'deposit_submitted', funding: { state: 'open' } }), NOW)).toBe('moved_on');
   });
 
-  it('open but 90 s or less left: expiring', () => {
-    expect(resendBlock(row({ funding: { state: 'open' }, expires_at: Math.floor(NOW / 1000) + 90 }), NOW)).toBe(
+  it('open but 150 s or less left (the worker refuses then): expiring', () => {
+    expect(resendBlock(row({ funding: { state: 'open' }, expires_at: Math.floor(NOW / 1000) + 151 }), NOW)).toBeNull();
+    expect(resendBlock(row({ funding: { state: 'open' }, expires_at: Math.floor(NOW / 1000) + 150 }), NOW)).toBe(
       'expiring',
     );
   });

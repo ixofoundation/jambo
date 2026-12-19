@@ -133,7 +133,7 @@ describe('fundingRefusalView: Jambo’s own copy per code', () => {
   it('funding_in_progress: minutes from retryAfterSec, rounded up, and the wait', () => {
     const view = fundingRefusalView({ code: 'funding_in_progress', retryAfterSec: 150, status: 409 });
     expect(view.message).toBe(
-      'Another screen is finishing this withdrawal. Try again in about 3 minutes. Nothing was sent from this screen.',
+      'This withdrawal is still being finished. Try again in about 3 minutes. Nothing was sent from this screen.',
     );
     expect(view.retryAfterSec).toBe(150);
     expect(fundingInProgressMessage(20)).toContain('about 1 minute.');
@@ -145,6 +145,40 @@ describe('fundingRefusalView: Jambo’s own copy per code', () => {
     );
     expect(fundingRefusalView({ code: 'verification_unavailable', status: 503 }).retryAfterSec).toBe(10);
     expect(fundingRefusalView({ code: 'rate_limited', status: 429 }).retryAfterSec).toBe(60);
+  });
+
+  it('the in-progress line is true whether this screen or another holds the permit', () => {
+    const { message } = fundingRefusalView({ code: 'funding_in_progress', retryAfterSec: 60, status: 409 });
+    expect(message).toBe(
+      'This withdrawal is still being finished. Try again in about 1 minute. Nothing was sent from this screen.',
+    );
+    expect(message).not.toMatch(/Another screen/);
+  });
+
+  it('400 (bad_request, or any 400): the calm "can’t be finished from here" line, no retry, no wait', () => {
+    for (const r of [
+      { code: 'bad_request', status: 400 },
+      { code: 'some_code', status: 400 },
+    ]) {
+      expect(fundingRefusalView(r)).toEqual({
+        message: 'This withdrawal can’t be finished from here. Check “Your withdrawals”.',
+        retry: false,
+        retryAfterSec: 0,
+      });
+    }
+  });
+
+  it('401 (unauthorized, or any 401): the session line the other calls use, no retry, no wait', () => {
+    for (const r of [
+      { code: 'unauthorized', status: 401 },
+      { code: 'invalid_ucan', status: 401 },
+    ]) {
+      expect(fundingRefusalView(r)).toEqual({
+        message: 'Your session has ended. Please sign in again — nothing was sent.',
+        retry: false,
+        retryAfterSec: 0,
+      });
+    }
   });
 
   it('no copy ever repeats the worker’s message', () => {
@@ -216,9 +250,10 @@ describe('rowFundingBlock / completeOffered: "Complete" follows funding.state', 
     expect(completeOffered(row({ status: 'created', funding: { state: 'not_applicable' } }), NOW)).toBe(true);
   });
 
-  it('90 s or less before it expires, or no deadline, or no deposit address: not offered', () => {
-    expect(completeOffered(row({ expires_at: Math.floor(NOW / 1000) + 90 }), NOW)).toBe(false);
-    expect(completeOffered(row({ expires_at: Math.floor(NOW / 1000) + 91 }), NOW)).toBe(true);
+  it('150 s or less before it expires (the worker refuses then), or no deadline, or no deposit address: not offered', () => {
+    expect(completeOffered(row({ expires_at: Math.floor(NOW / 1000) + 150 }), NOW)).toBe(false);
+    expect(completeOffered(row({ expires_at: Math.floor(NOW / 1000) + 120 }), NOW)).toBe(false);
+    expect(completeOffered(row({ expires_at: Math.floor(NOW / 1000) + 151 }), NOW)).toBe(true);
     expect(completeOffered(row({ expires_at: null }), NOW)).toBe(false);
     expect(completeOffered(row({ deposit_address: null }), NOW)).toBe(false);
   });

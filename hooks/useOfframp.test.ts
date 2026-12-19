@@ -79,6 +79,7 @@ vi.mock('lib/yellowcard/offrampClient', async (importOriginal) => ({
 
 import useOfframp from './useOfframp';
 import { SignBroadcastError } from 'lib/authHub/signAndBroadcast';
+import { RequestTimeoutError } from '@utils/fetchTimeout';
 import { OfframpCreateConnectionLostError, RampApiError } from 'lib/yellowcard/offrampClient';
 import {
   OFFRAMP_ALREADY_UNDER_WAY,
@@ -763,7 +764,7 @@ describe('useOfframp: the funding permit (yellowcard-worker CLIENT CONTRACT)', (
     [
       'funding_in_progress',
       refused('funding_in_progress', { retryAfterSec: 150 }),
-      /about 3 minutes.*Nothing was sent from this screen/,
+      /still being finished.*about 3 minutes.*Nothing was sent from this screen/,
     ],
     ['funding_unclear', refused('funding_unclear'), /may already have been sent.*don’t send again/],
     ['not_fundable expiring', refused('not_fundable', { reason: 'expiring' }), /has closed.*start a new withdrawal/],
@@ -938,7 +939,7 @@ describe('useOfframp: the funding permit (yellowcard-worker CLIENT CONTRACT)', (
     await mount();
     await complete(waiting);
     expect(mocks.onSign).not.toHaveBeenCalled();
-    expect(hook.fundingNotices[OFFRAMP_ID]?.message).toMatch(/Another screen is finishing this withdrawal/);
+    expect(hook.fundingNotices[OFFRAMP_ID]?.message).toMatch(/This withdrawal is still being finished/);
     expect(hook.inFlight[OFFRAMP_ID]).toBeUndefined();
   });
 
@@ -1046,5 +1047,62 @@ describe('useOfframp: the funding permit (yellowcard-worker CLIENT CONTRACT)', (
     expect(mocks.onSign).toHaveBeenCalledTimes(2);
     const holders = mocks.requestFundingPermit.mock.calls.map((c) => c[1].holder);
     expect(new Set(holders).size).toBe(2);
+  });
+
+  it('400 on /fund: the calm "can’t be finished from here" line, no countdown, the list read again', async () => {
+    mocks.requestFundingPermit.mockResolvedValue(refused('bad_request', {}, 400));
+    await mount();
+    mocks.listOfframps.mockClear();
+    await complete();
+    expect(mocks.onSign).not.toHaveBeenCalled();
+    expect(hook.fundingNotices[OFFRAMP_ID]).toEqual({
+      message: 'This withdrawal can’t be finished from here. Check “Your withdrawals”.',
+      retry: false,
+      retryAt: null,
+    });
+    expect(mocks.listOfframps).toHaveBeenCalled();
+  });
+
+  it('401 on /fund: the session line the other calls use, no countdown, nothing signed', async () => {
+    mocks.requestFundingPermit.mockResolvedValue(refused('unauthorized', {}, 401));
+    await mount();
+    await complete();
+    expect(mocks.onSign).not.toHaveBeenCalled();
+    expect(hook.fundingNotices[OFFRAMP_ID]).toEqual({
+      message: 'Your session has ended. Please sign in again — nothing was sent.',
+      retry: false,
+      retryAt: null,
+    });
+    expect(hook.error).toBe('Your session has ended. Please sign in again — nothing was sent.');
+  });
+
+  it('a /fund answer that stalls past its 15 s (headers or body) counts as lost: one repeat, then nothing signed and the lock released', async () => {
+    mocks.requestFundingPermit.mockRejectedValue(new RequestTimeoutError('https://worker/offramp/x/fund', 15_000));
+    await mount();
+    await complete();
+    expect(mocks.requestFundingPermit).toHaveBeenCalledTimes(2);
+    expect(mocks.onSign).not.toHaveBeenCalled();
+    expect(hook.inFlight[OFFRAMP_ID]).toBeUndefined();
+    expect(hook.fundingNotices[OFFRAMP_ID]?.message).toMatch(/couldn’t check this withdrawal/);
+  });
+
+  it('failed_on_chain with code 30 (tx timeout height in its block): "took too long, nothing was sent", record dropped', async () => {
+    mocks.onSign.mockImplementationOnce(async (_m: unknown, _l: string, opts: { onSigned?: (h: string) => void }) => {
+      opts.onSigned?.(HASH_1);
+      throw new SignBroadcastError(
+        'failed_on_chain',
+        HASH_1,
+        new Error(
+          `Error when broadcasting tx ${HASH_1} at height 20617531. Code: 30; Raw log: block height: 20617531, timeout height: 20617530: tx timeout height`,
+        ),
+      );
+    });
+    await mount();
+    await complete();
+    expect(hook.fundingNotices[OFFRAMP_ID]?.message).toBe(
+      'That took a little too long, so nothing was sent. Your USDC is still in your wallet. Please try again.',
+    );
+    expect(hook.depositStates[OFFRAMP_ID]).toBeUndefined();
+    expect(mocks.notifyDeposit).not.toHaveBeenCalled();
   });
 });

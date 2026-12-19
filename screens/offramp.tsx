@@ -48,7 +48,7 @@ import {
   offrampErrorMessage,
 } from 'lib/yellowcard/offrampDecision';
 import { accountNameError, isValidAccountName, normalizeAccountName } from 'lib/yellowcard/accountName';
-import { completeOffered, fundingStatusLabel } from 'lib/yellowcard/fundingPermit';
+import { FUNDING_EXPIRY_MARGIN_MS, completeOffered, fundingStatusLabel } from 'lib/yellowcard/fundingPermit';
 import { ALL_COUNTRY_OPTIONS, countryOptions } from '@utils/countries';
 import { type KycPrefill, loadKycPrefill, waitForKycCredentialSource } from '@utils/kycPrefill';
 import { noteKycCredentialRejected, selectKycCredentialJwt } from '@utils/approvePayment';
@@ -1819,11 +1819,13 @@ export default function OfframpScreen() {
                       const abandonedStillTracking = /ABANDON/i.test(skipState) && withinPollWindow;
                       const skipFailed = /ERROR|FAIL|ABANDON/i.test(skipState) && !abandonedStillTracking;
                       const bridgeIncomplete = !tx.skip_tx_hash || skipFailed;
-                      const withinWindow = tx.expires_at != null && tx.expires_at * 1000 - Date.now() > 90_000;
+                      // The worker refuses a funding transfer 150 s before `expires_at` (lib/yellowcard/fundingPermit).
+                      const withinWindow =
+                        tx.expires_at != null && tx.expires_at * 1000 - Date.now() > FUNDING_EXPIRY_MARGIN_MS;
                       const incomplete = !isTerminal && bridgeIncomplete && withinWindow && !inProgress;
                       // Only a withdrawal the worker shows as still waiting for its transfer can be
                       // sent: `funding.state` `open` / `claimed`, in `created`, `pending_settlement`
-                      // or `pending_approval`, more than 90 s before it expires (without `funding`, a
+                      // or `pending_approval`, more than 150 s before it expires (without `funding`, a
                       // worker before the permit: `created` only) — lib/yellowcard/fundingPermit
                       // `completeOffered`. Never while the worker is handling the funds (returning /
                       // returned / with the team) or a transfer signed here is unrecorded. Pressing it

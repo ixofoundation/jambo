@@ -236,3 +236,65 @@ describe('funding permit (yellowcard-worker CLIENT CONTRACT)', () => {
     expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).fundingProtocol).toBe('permit');
   });
 });
+
+describe('funding permit: statuses without a code, and the 15 s limit on the whole answer', () => {
+  const ID = '3f0c2a1e-6f0b-4a53-9b61-0e4f0a1c2d3e';
+  const BODYF = { holder: 'h'.repeat(20), signer: 'local' as const };
+
+  it.each<[number, unknown, string]>([
+    [429, 'Too Many Requests', 'rate_limited'],
+    [429, { error: 'rate_limited', message: 'slow down', status: 429 }, 'rate_limited'],
+    [400, { error: 'Bad Request', message: 'Off-ramp not found', status: 400 }, 'bad_request'],
+    [401, { error: 'Unauthorized', message: 'invalid invocation' }, 'unauthorized'],
+    [401, 'Unauthorized', 'unauthorized'],
+    [502, '<html>Bad gateway</html>', 'funding_check_unavailable'],
+  ])('%i %j → %s', async (status, json, code) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(typeof json === 'string' ? json : JSON.stringify(json), { status })),
+    );
+    expect(await requestFundingPermit(ID, BODYF, 'b')).toMatchObject({ kind: 'refused', status, code });
+  });
+
+  it('a raw 429 reads as "too many attempts" with its wait (Retry-After)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('Too Many Requests', { status: 429, headers: { 'Retry-After': '30' } })),
+    );
+    const answer = await requestFundingPermit(ID, BODYF, 'b');
+    expect(answer).toMatchObject({ code: 'rate_limited', retryAfterSec: 30 });
+    const { fundingRefusalView } = await import('./fundingPermit');
+    expect(fundingRefusalView(answer as any)).toEqual({
+      message: 'Too many attempts at once. Nothing was sent. Please try again in a minute.',
+      retry: true,
+      retryAfterSec: 30,
+    });
+  });
+
+  it('a body that stalls after the headers is a lost answer after 15 s (RequestTimeoutError), and the request is aborted', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      let signal: AbortSignal | undefined;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (_url: string, init?: RequestInit) => {
+          signal = init?.signal ?? undefined;
+          // Headers at once, then a body that never ends.
+          return new Response(new ReadableStream({ start() {} }), { status: 200 });
+        }),
+      );
+      const pending = requestFundingPermit(ID, BODYF, 'b').then(
+        () => 'answered',
+        (e: unknown) => e,
+      );
+      await vi.advanceTimersByTimeAsync(14_999);
+      await vi.advanceTimersByTimeAsync(1);
+      const outcome = await pending;
+      const { RequestTimeoutError } = await import('@utils/fetchTimeout');
+      expect(outcome).toBeInstanceOf(RequestTimeoutError);
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

@@ -23,8 +23,8 @@ import type { IxoTxLookup } from '@utils/ixoTxLookup';
  * `pending_settlement` row included).
  */
 
-/** A YellowCard settlement this close to its deadline is not worth a new transfer (the worker's
- *  `/fund` uses the same 90 s). */
+/** A YellowCard settlement this close to its deadline gets no new transfer: the worker's `/fund`
+ *  refuses one (`not_fundable`, `expiring`) and shows the row `closed` 150 s before `expires_at`. */
 export const RESEND_EXPIRY_MARGIN_MS = FUNDING_EXPIRY_MARGIN_MS;
 
 /**
