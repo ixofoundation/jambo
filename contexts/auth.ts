@@ -9,6 +9,9 @@ export interface OnSignOptions {
   gas?: number;
   /** `signed.sequence`: the account sequence the tx was signed with (it can land only while the chain is at it). */
   onSigned?: (txHash: string, signed?: { sequence: number }) => void | Promise<void>;
+  /** The TX-level `TxBody.timeout_height` (positive decimal string): the chain refuses the tx after
+   *  that height. Set by the off-ramp's funding permit (lib/yellowcard/fundingPermit). */
+  timeoutHeight?: string;
 }
 
 export interface AuthContextType {
