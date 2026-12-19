@@ -2,6 +2,12 @@ import { SignBroadcastError } from 'lib/authHub/signBroadcastError';
 import { UnroutableChainError } from 'lib/skip/chainAddresses';
 import { BridgeBuildError, BridgeQuoteError } from 'lib/skip/skipBridge';
 import {
+  FUNDING_TOO_SLOW_MESSAGE,
+  FundingRefusedError,
+  fundingRefusalView,
+  isTimeoutHeightRefusal,
+} from 'lib/yellowcard/fundingPermit';
+import {
   type RampApiErrorDetails,
   OFFRAMP_CREATE_BLOCKED_CODE,
   OFFRAMP_CREATE_IN_PROGRESS_CODE,
@@ -289,6 +295,11 @@ export function offrampErrorMessage(err: unknown, opts: { fundsMayHaveMoved: boo
     '[offramp] withdrawal failed:',
     err instanceof BridgeBuildError || err instanceof BridgeQuoteError ? err.detail : err,
   );
+  // The worker did not allow the transfer (lib/yellowcard/fundingPermit): nothing was signed,
+  // whatever stage the flow had reached. Jambo's own copy per code; the worker's never.
+  if (err instanceof FundingRefusedError) return fundingRefusalView(err.refusal).message;
+  // The chain refused the transfer because its permit's height had passed: nothing was sent.
+  if (isTimeoutHeightRefusal(err)) return FUNDING_TOO_SLOW_MESSAGE;
   if (err instanceof SignBroadcastError) {
     if (err.stage === 'maybe_sent') return NETWORK_AFTER_SEND;
     if (SESSION_RE.test(err.message)) return SESSION_ENDED_MESSAGE;

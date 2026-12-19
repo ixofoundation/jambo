@@ -39,6 +39,13 @@ type SignAndBroadcastParams = {
    */
   /** Called with the hash, and the account sequence the tx was signed with, before broadcast. */
   onSigned?: (txHash: string, signed?: { sequence: number }) => void | Promise<void>;
+  /**
+   * The TX-level `TxBody.timeout_height` (a positive decimal string): the chain refuses the tx
+   * at any later height (cosmos-sdk `ErrTxTimeoutHeight`, code 30). Encoded into the very body
+   * bytes that are simulated, signed and broadcast. Omitted or undefined: no timeout height (0),
+   * as before. The off-ramp's funding permit sets it (lib/yellowcard/fundingPermit).
+   */
+  timeoutHeight?: string;
 };
 
 export { SignBroadcastError, type BroadcastStage } from './signBroadcastError';
@@ -223,7 +230,20 @@ export async function signAndBroadcastWithSessionKey({
   memo = '',
   gas,
   onSigned,
+  timeoutHeight,
 }: SignAndBroadcastParams): Promise<DeliverTxResponse> {
+  // Checked before anything is built: a malformed height must never turn into "no timeout".
+  let timeoutHeightValue: bigint | undefined;
+  if (timeoutHeight !== undefined) {
+    if (typeof timeoutHeight !== 'string' || !/^[1-9][0-9]{0,19}$/.test(timeoutHeight)) {
+      throw new SignBroadcastError('not_sent', null, new Error(`Invalid timeout height: ${String(timeoutHeight)}`));
+    }
+    timeoutHeightValue = BigInt(timeoutHeight);
+    if (timeoutHeightValue > BigInt('18446744073709551615')) {
+      throw new SignBroadcastError('not_sent', null, new Error(`Invalid timeout height: ${timeoutHeight}`));
+    }
+  }
+
   const sessionWallet = await DirectSecp256k1HdWallet.fromMnemonic(sessionMnemonic, { prefix: 'ixo' });
   const signer = new SessionKeySigner(sessionWallet, address);
 
@@ -233,10 +253,13 @@ export async function signAndBroadcastWithSessionKey({
 
   const sigAuthId = Long.fromString(sessionAuthenticatorId);
 
-  // Encode TxBody with smart account TxExtension in nonCriticalExtensionOptions
+  // Encode TxBody with smart account TxExtension in nonCriticalExtensionOptions. These exact bytes
+  // are simulated and signed (`client.sign` uses the given body bytes as they are: its own `memo`
+  // argument is then not used), so the memo and the timeout height are those set here.
   const txBodyBytes = client.registry.encodeTxBody({
     messages,
     memo,
+    ...(timeoutHeightValue !== undefined ? { timeoutHeight: timeoutHeightValue } : {}),
     nonCriticalExtensionOptions: [
       {
         typeUrl: '/ixo.smartaccount.v1beta1.TxExtension',

@@ -4,7 +4,9 @@ import {
   OFFRAMP_CREATE_IN_PROGRESS_CODE,
   RampApiError,
   createOfframp,
+  getBridgeReceiver,
   rampApiErrorDetails,
+  requestFundingPermit,
 } from './offrampClient';
 
 const BODY = {
@@ -119,5 +121,118 @@ describe('409 create_in_progress / create_blocked', () => {
     });
     expect(err.code).toBe('create_blocked');
     expect(err.retryAfterSec).toBeUndefined();
+  });
+});
+
+describe('funding permit (yellowcard-worker CLIENT CONTRACT)', () => {
+  const ID = '3f0c2a1e-6f0b-4a53-9b61-0e4f0a1c2d3e';
+  const PERMIT = {
+    id: '0b6c1f0e-6f0b-4a53-9b61-0e4f0a1c2d3e',
+    bridge_receiver: 'inj1receiver',
+    memo: `yc:${ID}`,
+    timeout_height: '20617530',
+    chain_height: '20617500',
+    expires_in_sec: 168,
+  };
+
+  function answer(status: number, json: unknown, headers?: Record<string, string>) {
+    const fetchMock = vi.fn(
+      async (_url: string, _init?: RequestInit) =>
+        new Response(typeof json === 'string' ? json : JSON.stringify(json), { status, headers }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  it('POSTs /offramp/{id}/fund with the holder and signer, bearer-authorised', async () => {
+    const fetchMock = answer(200, { success: true, permit: PERMIT, transaction: { id: ID, status: 'created' } });
+    const res = await requestFundingPermit(ID, { holder: 'h'.repeat(20), signer: 'local' }, 'bearer');
+    expect(res).toEqual({ kind: 'permit', permit: PERMIT, transaction: { id: ID, status: 'created' } });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toMatch(new RegExp(`/offramp/${ID}/fund$`));
+    expect(init?.method).toBe('POST');
+    expect(JSON.parse(String(init?.body))).toEqual({ holder: 'h'.repeat(20), signer: 'local' });
+    expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer bearer');
+  });
+
+  it('200 permit:null + not_applicable → not_applicable', async () => {
+    answer(200, { success: true, permit: null, funding: { state: 'not_applicable' }, transaction: { id: ID } });
+    expect((await requestFundingPermit(ID, { holder: 'h'.repeat(20), signer: 'local' }, 'b')).kind).toBe(
+      'not_applicable',
+    );
+  });
+
+  it.each([
+    ['permit:null without not_applicable', { success: true, permit: null }],
+    ['no success flag', { permit: PERMIT }],
+    ['not JSON', '<html>oops</html>'],
+  ])('a 200 that is %s is never "go ahead"', async (_, json) => {
+    answer(200, json);
+    expect(await requestFundingPermit(ID, { holder: 'h'.repeat(20), signer: 'local' }, 'b')).toMatchObject({
+      kind: 'refused',
+      code: 'funding_check_unavailable',
+    });
+  });
+
+  it('a worker without the route (404) → funding_check_unavailable', async () => {
+    answer(404, '404 Not Found');
+    expect(await requestFundingPermit(ID, { holder: 'h'.repeat(20), signer: 'local' }, 'b')).toMatchObject({
+      kind: 'refused',
+      status: 404,
+      code: 'funding_check_unavailable',
+    });
+  });
+
+  it('refusals keep code, reason, retryAfterSec (body, else Retry-After) and the row', async () => {
+    answer(409, { error: 'not_fundable', code: 'not_fundable', reason: 'expiring', message: 'x', status: 409 });
+    expect(await requestFundingPermit(ID, { holder: 'h'.repeat(20), signer: 'local' }, 'b')).toMatchObject({
+      kind: 'refused',
+      code: 'not_fundable',
+      reason: 'expiring',
+    });
+    answer(409, { error: 'funding_in_progress', code: 'funding_in_progress', message: 'x', retryAfterSec: 120 });
+    expect(await requestFundingPermit(ID, { holder: 'h'.repeat(20), signer: 'local' }, 'b')).toMatchObject({
+      code: 'funding_in_progress',
+      retryAfterSec: 120,
+    });
+    answer(
+      503,
+      { error: 'funding_check_unavailable', code: 'funding_check_unavailable', message: 'x' },
+      { 'Retry-After': '5' },
+    );
+    expect(await requestFundingPermit(ID, { holder: 'h'.repeat(20), signer: 'local' }, 'b')).toMatchObject({
+      code: 'funding_check_unavailable',
+      retryAfterSec: 5,
+    });
+    answer(409, {
+      error: 'already_funded',
+      code: 'already_funded',
+      message: 'x',
+      transaction: { id: ID, skip_tx_hash: 'AB' },
+    });
+    expect(await requestFundingPermit(ID, { holder: 'h'.repeat(20), signer: 'local' }, 'b')).toMatchObject({
+      code: 'already_funded',
+      transaction: { id: ID, skip_tx_hash: 'AB' },
+    });
+  });
+
+  it('a lost answer throws (the caller may repeat it once with the same holder)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))),
+    );
+    await expect(requestFundingPermit(ID, { holder: 'h'.repeat(20), signer: 'local' }, 'b')).rejects.toThrow(TypeError);
+  });
+
+  it('the receiver is read with ?funding=permit', async () => {
+    const fetchMock = answer(200, { success: true, bridge_receiver: 'inj1receiver' });
+    await getBridgeReceiver(ID, 'b');
+    expect(fetchMock.mock.calls[0][0]).toMatch(new RegExp(`/offramp/${ID}/bridge-receiver\\?funding=permit$`));
+  });
+
+  it('create sends fundingProtocol: "permit"', async () => {
+    const fetchMock = answer(200, { success: true, id: ID });
+    await createOfframp(BODY, 'bearer');
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).fundingProtocol).toBe('permit');
   });
 });
